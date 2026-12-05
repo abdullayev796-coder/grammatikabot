@@ -1,0 +1,4 @@
+pip install -U aiogram google-genai
+export BOT_TOKEN="9218587604:AAFTNSgIR5VFzWYz5PmOD1vEi1fQB0XI-UE"
+export GEMINI_API_KEY="AQ.Ab8RN6LafzlZ3An9W4Ws1XcT0rGXbphRuDDpxTDjg07Dttg5Vg"
+python bot.py

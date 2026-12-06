@@ -1,4 +1,5 @@
 """Arabcha ovozli xabarlarning grammatikasini tekshiruvchi Telegram bot.
+Shaxsiy chatda ham, guruhda ham ishlaydi. Uzunlik va xabar soni cheklanmagan.
 
 O'rnatish:  pip install -U aiogram google-genai
 Muhit o'zgaruvchilari:  BOT_TOKEN, GEMINI_API_KEY
@@ -16,7 +17,8 @@ from google import genai
 from google.genai import types
 
 MODEL = "gemini-3.8-flash"
-MAX_SECONDS = 600  # 10 daqiqa
+EDIT_INTERVAL = 3.0  # guruhda Telegram limiti uchun
+PARALLEL = 5  # bir vaqtda Gemini'ga ketadigan so'rovlar; ortiqchasi navbatda kutadi
 
 PROMPT = """Sen arab tili (fusha) grammatikasi o'qituvchisisan.
 Audiodagi nutqni tingla va faqat o'zbek tilida (lotin yozuvida) tushuntir.
@@ -41,43 +43,42 @@ logging.basicConfig(level=logging.INFO)
 bot = Bot(os.environ["BOT_TOKEN"])
 dp = Dispatcher()
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+gate = asyncio.Semaphore(PARALLEL)
 
 
 @dp.message(CommandStart())
 async def start(message: Message):
-    await message.answer("Assalomu alaykum! Arabcha ovozli xabar yuboring.")
+    await message.reply(
+        "Assalomu alaykum! Arabcha ovozli xabar yuboring, grammatikasini tekshiraman. "
+        "Guruhda ham ishlayman."
+    )
 
 
 @dp.message(F.voice)
 async def check_voice(message: Message):
-    if message.voice.duration > MAX_SECONDS:
-        await message.answer(f"Iltimos, {MAX_SECONDS // 60} daqiqadan qisqa xabar yuboring.")
-        return
-
-    status = await message.answer("⏳ Tekshirilmoqda...")
+    status = await message.reply("⏳ Tekshirilmoqda...")
     try:
         buffer = io.BytesIO()
-        await bot.download(message.voice, destination=buffer)  # diskka yozilmaydi
+        await bot.download(message.voice, destination=buffer)
 
-        # Audio to'g'ridan-to'g'ri Gemini'ga: alohida STT va konvertatsiya yo'q
-        stream = await client.aio.models.generate_content_stream(
-            model=MODEL,
-            contents=[types.Part.from_bytes(data=buffer.getvalue(), mime_type="audio/ogg")],
-            config=types.GenerateContentConfig(
-                system_instruction=PROMPT,
-                thinking_config=types.ThinkingConfig(thinking_level="low"),
-            ),
-        )
+        async with gate:
+            stream = await client.aio.models.generate_content_stream(
+                model=MODEL,
+                contents=[types.Part.from_bytes(data=buffer.getvalue(), mime_type="audio/ogg")],
+                config=types.GenerateContentConfig(
+                    system_instruction=PROMPT,
+                    thinking_config=types.ThinkingConfig(thinking_level="low"),
+                ),
+            )
 
-        # Javob yozilishi bilan ko'rsatib boriladi
-        text, last_edit, shown = "", 0.0, ""
-        loop = asyncio.get_running_loop()
-        async for chunk in stream:
-            text += chunk.text or ""
-            part = text[:4000].strip()
-            if part and part != shown and loop.time() - last_edit > 1.5:
-                await status.edit_text(part)
-                shown, last_edit = part, loop.time()
+            text, last_edit, shown = "", 0.0, ""
+            loop = asyncio.get_running_loop()
+            async for chunk in stream:
+                text += chunk.text or ""
+                part = text[:4000].strip()
+                if part and part != shown and loop.time() - last_edit > EDIT_INTERVAL:
+                    await status.edit_text(part)
+                    shown, last_edit = part, loop.time()
 
         text = text.strip()
         if not text:
@@ -86,7 +87,7 @@ async def check_voice(message: Message):
         if text[:4000].strip() != shown:
             await status.edit_text(text[:4000])
         for i in range(4000, len(text), 4000):
-            await message.answer(text[i:i + 4000])
+            await message.reply(text[i:i + 4000])
     except Exception:
         logging.exception("Tekshirishda xato")
         await status.edit_text("Xatolik yuz berdi. Birozdan keyin qayta urinib ko'ring.")

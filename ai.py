@@ -30,8 +30,8 @@ class Scores(BaseModel):
     nahw: int = Field(description="0-100")
     sarf: int = Field(description="0-100")
     irob: int = Field(description="0-100")
-    talaffuz: int = Field(description="0-100")
-    ravonlik: int = Field(description="0-100")
+    talaffuz: int | None = Field(default=None, description="0-100; matn tekshiruvida null")
+    ravonlik: int | None = Field(default=None, description="0-100; matn tekshiruvida null")
 
 
 class Analysis(BaseModel):
@@ -160,3 +160,111 @@ def wav_to_mp3(wav: bytes) -> bytes | None:
     except Exception as e:
         logging.warning("mp3 yaratilmadi: %s", e)
         return None
+
+
+# ---------------- matnni tekshirish ----------------
+TEXT_SYSTEM = SYSTEM.replace("Audioni tingla", "Foydalanuvchi yozgan arabcha matnni o'qi").replace(
+    "- transcript: eshitganingni aynan yoz, xatoni yozishda o'zing to'g'rilama.",
+    "- transcript: foydalanuvchi matnini aynan ko'chir. talaffuz va ravonlik: null (matnda baholanmaydi).").replace(
+    "- Audio arabcha bo'lmasa yoki bo'sh bo'lsa", "- Matn arabcha bo'lmasa")
+
+
+async def _json(prompt, schema, system=None, tries=2):
+    cfg = types.GenerateContentConfig(
+        system_instruction=system, response_mime_type="application/json", response_schema=schema,
+        thinking_config=types.ThinkingConfig(thinking_level="low"))
+    last = None
+    for i in range(tries):
+        try:
+            r = await client.aio.models.generate_content(model=MODEL, contents=prompt, config=cfg)
+            return schema.model_validate_json(r.text)
+        except Exception as e:
+            last = e
+            logging.warning("json urinish %s: %s", i + 1, e)
+            await asyncio.sleep(2)
+    raise last
+
+
+async def analyze_text(text: str, task: str | None = None) -> Analysis:
+    prompt = (f"Vazifa: {task}\n\n" if task else "") + f"Foydalanuvchi matni:\n{text[:3000]}"
+    return await _json(prompt, Analysis, TEXT_SYSTEM)
+
+
+# ---------------- grammatika testlari ----------------
+class ExQ(BaseModel):
+    kind: Literal["fill", "irob", "conj"]
+    instruction: str = Field(description="O'zbekcha qisqa topshiriq")
+    sentence: str = Field(description="Arabcha gap, tushirilgan joyda aynan ___ belgisi bilan")
+    options: list[str] = Field(description="Aynan 4 ta arabcha variant (so'z yoki so'z shakli)")
+    answer: int = Field(description="To'g'ri variant indeksi 0-3")
+    rule: str = Field(description="Qoida nomi, o'zbekcha, qisqa")
+    explanation: str = Field(description="O'zbekcha izoh, 1-2 gap")
+
+
+class Exercises(BaseModel):
+    questions: list[ExQ]
+
+
+async def make_exercises(title: str, hint: str, n: int = 5) -> list[dict]:
+    prompt = (f"Arab tili (fusha) grammatikasi mavzusi: {title} ({hint}).\n"
+              f"{n} ta ko'p variantli savol tuz, boshlang'ich-o'rta daraja. Turlari aralash: "
+              "fill (bo'sh joyni to'ldirish), irob (so'zning to'g'ri oxirgi harakati/shaklini tanlash), "
+              "conj (fe'l tuslash) - mavzuga mos keladiganlarini ishlat. "
+              "Har savolda gapda aynan bitta ___ bo'lsin, gap to'liq harakatlar bilan. 4 ta variant: bittasi to'g'ri, "
+              "qolganlari ishonarli xatolar, hammasi har xil. Faqat bitta to'g'ri javob bo'lsin. "
+              "Instruction, rule va explanation o'zbek tilida.")
+    out = []
+    for q in (await _json(prompt, Exercises)).questions:
+        if len(q.options) != 4 or len(set(q.options)) != 4 or not 0 <= q.answer < 4 or "___" not in q.sentence:
+            continue
+        opts = list(enumerate(q.options))
+        random.shuffle(opts)
+        out.append({"kind": q.kind, "instruction": q.instruction, "sentence": q.sentence,
+                    "options": [o for _, o in opts],
+                    "answer": [i for i, (orig, _) in enumerate(opts) if orig == q.answer][0],
+                    "rule": q.rule, "explanation": q.explanation})
+    return out
+
+
+# ---------------- 7 kunlik reja ----------------
+class FocusItem(BaseModel):
+    title: str
+    why: str = Field(description="Nega aynan shu mavzu, 1 gap")
+
+
+class PDay(BaseModel):
+    title: str
+    lesson: str = Field(description="3-5 gapli qisqa dars + 2 arabcha misol (harakatlar bilan) va tarjima; Markdown yo'q")
+    topic: str = Field(description="Mashq mavzusi kaliti")
+    prompt: str = Field(description="Gapirish vazifasi: arabcha savol va (o'zbekcha tarjima)")
+
+
+class Plan(BaseModel):
+    title: str
+    focus: list[FocusItem]
+    days: list[PDay]
+
+
+async def make_plan(context: str, topics: dict) -> Plan:
+    keys = "; ".join(f"{k} = {t}" for k, t in topics.items())
+    prompt = (f"Arab tili grammatikasi bo'yicha 7 kunlik o'quv reja tuz (o'zbek tilida).\nKontekst:\n{context}\n\n"
+              "Talablar: aynan 7 ta kun; focus - aynan 3 ta yo'nalish. Darslar oddiydan murakkabga, "
+              "7-kun takrorlash va umumiy sinov bo'lsin. Har kunning topic maydoni FAQAT shu kalitlardan biri bo'lsin: "
+              f"{keys}.")
+    p = await _json(prompt, Plan)
+    if len(p.days) != 7 or not p.focus:
+        raise ValueError("reja 7 kun emas")
+    p.focus = p.focus[:3]
+    return p
+
+
+# ---------------- qoidalar kutubxonasi ----------------
+async def rule_lesson(rule: str, wrong: str, right: str) -> str:
+    prompt = (f"Arab tili grammatika qoidasi: {rule}\nO'quvchi xatosi: {wrong} -> to'g'ri: {right}\n\n"
+              "O'zbek tilida qisqa dars yoz (1200 belgidan oshmasin), Markdown belgilarsiz, shu bo'limlar bilan:\n"
+              "Qoida: (2-3 gap)\nMisollar: (3 ta arabcha misol harakatlar bilan, har birining tarjimasi)\n"
+              "Ko'p uchraydigan xato: (1-2 gap)\nEslab qolish: (1 ta oson usul)")
+    r = await client.aio.models.generate_content(
+        model=MODEL, contents=prompt,
+        config=types.GenerateContentConfig(thinking_config=types.ThinkingConfig(thinking_level="low")))
+    return r.text.strip()

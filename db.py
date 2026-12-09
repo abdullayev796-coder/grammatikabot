@@ -14,7 +14,7 @@ SCHEMA = """
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS users(
  id INTEGER PRIMARY KEY, name TEXT, username TEXT, joined INT, last_seen INT,
- ref_by INT, bonus INT DEFAULT 0, daily_word INT DEFAULT 1, weekly INT DEFAULT 1);
+ ref_by INT, bonus INT DEFAULT 0, daily_word INT DEFAULT 1, weekly INT DEFAULT 1, srs INT DEFAULT 1);
 CREATE TABLE IF NOT EXISTS attempts(
  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INT, chat_id INT, ts INT, kind TEXT,
  task_key TEXT, assignment_id INT, overall INT, nahw INT, sarf INT, irob INT,
@@ -25,16 +25,30 @@ CREATE INDEX IF NOT EXISTS ix_att_task ON attempts(user_id, task_key);
 CREATE TABLE IF NOT EXISTS mistakes(
  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INT, attempt_id INT, ts INT, type TEXT,
  wrong TEXT, right TEXT, rule TEXT, explanation TEXT,
- asked INT DEFAULT 0, correct INT DEFAULT 0, mastered INT DEFAULT 0, times INT DEFAULT 1);
+ asked INT DEFAULT 0, correct INT DEFAULT 0, mastered INT DEFAULT 0, times INT DEFAULT 1,
+ box INT DEFAULT 0, due INT);
 CREATE INDEX IF NOT EXISTS ix_mis_user ON mistakes(user_id);
 CREATE TABLE IF NOT EXISTS feedback(attempt_id INT, user_id INT, vote INT, ts INT, PRIMARY KEY(attempt_id, user_id));
-CREATE TABLE IF NOT EXISTS vocab(user_id INT, word_id INT, known INT, ts INT, PRIMARY KEY(user_id, word_id));
+CREATE TABLE IF NOT EXISTS vocab(user_id INT, word_id INT, known INT, ts INT, box INT DEFAULT 0, due INT,
+ PRIMARY KEY(user_id, word_id));
 CREATE TABLE IF NOT EXISTS classes(id INTEGER PRIMARY KEY AUTOINCREMENT, teacher_id INT, name TEXT, code TEXT UNIQUE, ts INT);
 CREATE TABLE IF NOT EXISTS members(class_id INT, user_id INT, ts INT, PRIMARY KEY(class_id, user_id));
 CREATE TABLE IF NOT EXISTS assignments(id INTEGER PRIMARY KEY AUTOINCREMENT, class_id INT, prompt TEXT, ts INT);
 CREATE TABLE IF NOT EXISTS usage(user_id INT, day TEXT, n INT, PRIMARY KEY(user_id, day));
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS rules(key TEXT PRIMARY KEY, title TEXT, body TEXT, ts INT);
+CREATE TABLE IF NOT EXISTS plans(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, owner_id INT, title TEXT,
+ focus TEXT, start TEXT, active INT DEFAULT 1, ts INT);
+CREATE TABLE IF NOT EXISTS plan_days(plan_id INT, day INT, title TEXT, lesson TEXT, topic TEXT, prompt TEXT,
+ sent INT DEFAULT 0, PRIMARY KEY(plan_id, day));
 """
+
+
+INTERVALS = [1, 3, 7, 14]  # kun: takrorlash oraliqlari (oraliq takrorlash)
+# Eski bazalarga yangi ustunlarni qo'shish: (jadval, ustun, tavsif)
+MIGRATIONS = [("users", "srs", "INT DEFAULT 1"), ("mistakes", "times", "INT DEFAULT 1"),
+              ("mistakes", "box", "INT DEFAULT 0"), ("mistakes", "due", "INT"),
+              ("vocab", "box", "INT DEFAULT 0"), ("vocab", "due", "INT")]
 
 
 def today() -> str:
@@ -48,6 +62,15 @@ class DB:
         self.c.row_factory = sqlite3.Row
         self.lock = threading.Lock()
         self.c.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self):
+        for t, col, decl in MIGRATIONS:
+            if col not in {r["name"] for r in self.c.execute(f"PRAGMA table_info({t})")}:
+                self.c.execute(f"ALTER TABLE {t} ADD COLUMN {col} {decl}")
+                if (t, col) == ("vocab", "due"):  # eski "bildim" so'zlar ertaga takrorlanadi
+                    self.c.execute("UPDATE vocab SET due=ts+86400 WHERE known=1")
+        self.c.commit()
 
     def _run(self, sql, args, mode):
         with self.lock:
@@ -121,12 +144,46 @@ class DB:
         for e in errors:
             old = await self.one("SELECT id FROM mistakes WHERE user_id=? AND wrong=? AND right=?", uid, e.wrong, e.right)
             if old:
-                await self.run("UPDATE mistakes SET times=times+1, ts=?, attempt_id=?, mastered=0, correct=0 WHERE id=?",
-                               now, attempt_id, old["id"])
+                await self.run("UPDATE mistakes SET times=times+1, ts=?, attempt_id=?, mastered=0, correct=0, "
+                               "box=0, due=? WHERE id=?", now, attempt_id, now + 86400, old["id"])
             else:
-                await self.run("INSERT INTO mistakes(user_id,attempt_id,ts,type,wrong,right,rule,explanation) "
-                               "VALUES(?,?,?,?,?,?,?,?)", uid, attempt_id, now, e.type, e.wrong, e.right, e.rule,
-                               e.explanation)
+                await self.run("INSERT INTO mistakes(user_id,attempt_id,ts,type,wrong,right,rule,explanation,due) "
+                               "VALUES(?,?,?,?,?,?,?,?,?)", uid, attempt_id, now, e.type, e.wrong, e.right, e.rule,
+                               e.explanation, now + 86400)
+
+    # ---- oraliq takrorlash (1 -> 3 -> 7 -> 14 kun, keyin "o'zlashtirilgan") ----
+    async def srs_mistake(self, mid, ok):
+        r = await self.one("SELECT box FROM mistakes WHERE id=?", mid)
+        if not r:
+            return
+        now = int(time.time())
+        if ok:
+            box = (r["box"] or 0) + 1
+            mast = 1 if box >= 4 else 0
+            due = None if mast else now + INTERVALS[box] * 86400
+        else:
+            box, mast, due = 0, 0, now + 86400
+        await self.run("UPDATE mistakes SET asked=asked+1, correct=correct+?, box=?, due=?, mastered=? WHERE id=?",
+                       int(ok), box, due, mast, mid)
+
+    async def srs_vocab(self, uid, wid, ok):
+        r = await self.one("SELECT known, box FROM vocab WHERE user_id=? AND word_id=?", uid, wid)
+        now = int(time.time())
+        if not r or not r["known"]:  # yangi so'z
+            known, box, due = (1, 0, now + 86400) if ok else (0, 0, None)
+        elif ok:
+            known, box = 1, (r["box"] or 0) + 1
+            due = None if box >= 4 else now + INTERVALS[box] * 86400
+        else:
+            known, box, due = 1, 0, now + 86400
+        await self.run("INSERT OR REPLACE INTO vocab(user_id,word_id,known,ts,box,due) VALUES(?,?,?,?,?,?)",
+                       uid, wid, known, now, box, due)
+
+    async def due_counts(self, uid):
+        now = int(time.time())
+        m = await self.one("SELECT COUNT(*) n FROM mistakes WHERE user_id=? AND mastered=0 AND COALESCE(due,0)<=?", uid, now)
+        w = await self.one("SELECT COUNT(*) n FROM vocab WHERE user_id=? AND known=1 AND due IS NOT NULL AND due<=?", uid, now)
+        return m["n"], w["n"]
 
     # ---- statistika ----
     async def stats(self, uid) -> dict:
@@ -138,7 +195,8 @@ class DB:
             weeks[3 - min(3, int((now - r["ts"]) // (7 * 86400)))].append(r)
 
         def avg(rs, k):
-            return round(sum(x[k] for x in rs) / len(rs)) if rs else None
+            v = [x[k] for x in rs if x[k] is not None]
+            return round(sum(v) / len(v)) if v else None
 
         weekly = {k: [avg(w, k) for w in weeks] for k in CRIT + ["overall"]}
         tot = await self.one("SELECT COUNT(*) n, ROUND(AVG(overall)) a FROM attempts WHERE user_id=?", uid)

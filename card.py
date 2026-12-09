@@ -29,7 +29,8 @@ def make_card(name: str, overall: int, scores: dict, date_str: str) -> bytes:
     d.text((cx, cy + r + 40), f"Daraja {level_of(overall)}", font=_font(26), fill=(20, 40, 50), anchor="mm")
     # mezon chiziqlari
     x0, y0, bw = 440, 160, 450
-    for i, k in enumerate(CRIT):
+    shown = [k for k in CRIT if scores.get(k) is not None]
+    for i, k in enumerate(shown):
         y = y0 + i * 70
         v = int(scores[k])
         d.text((x0, y), CRIT_UZ[k], font=_font(26), fill=(255, 255, 255))

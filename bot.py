@@ -7,13 +7,13 @@ Ixtiyoriy: DB_PATH, WEBAPP_URL, ADMIN_KEY, FREE_DAILY, REF_BONUS, PORT
 import asyncio
 import io
 import logging
-import os
 import random
+import re
 import secrets
 import time
 from datetime import datetime
 
-from aiogram import BaseMiddleware, Bot, Dispatcher, F
+from aiogram import F
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (BotCommand, BufferedInputFile, CallbackQuery, InlineKeyboardButton,
@@ -21,77 +21,32 @@ from aiogram.types import (BotCommand, BufferedInputFile, CallbackQuery, InlineK
 
 import ai
 import content as C
+import extra
 from card import make_card
-from db import DB, TZ
+from core import (ADMIN_KEY, B, FREE_DAILY, K, PORT, REF_BONUS, TOKEN, WEBAPP_URL, bot, db, dp, gate, is_private,
+                  menu_kb, pending, quizzes, timers, tts_cache, waiting)
+from db import TZ
 from web import start_web
 
-TOKEN = os.environ["BOT_TOKEN"]
-DB_PATH = os.getenv("DB_PATH", "data/bot.db")
-WEBAPP_URL = os.getenv("WEBAPP_URL", "").rstrip("/")  # masalan https://xxx.up.railway.app
-ADMIN_KEY = os.getenv("ADMIN_KEY", "")
-FREE_DAILY = int(os.getenv("FREE_DAILY", "0"))  # 0 = cheksiz
-REF_BONUS = int(os.getenv("REF_BONUS", "5"))
-PORT = int(os.getenv("PORT", "8080"))
+AR = re.compile(r"[\u0600-\u06FF]")
 
-logging.basicConfig(level=logging.INFO)
-bot = Bot(TOKEN)
-dp = Dispatcher()
-db = DB(DB_PATH)
-gate = asyncio.Semaphore(5)  # Gemini'ga bir vaqtda 5 so'rov; qolgani navbatda kutadi
-
-pending: dict[int, str] = {}      # uid -> vazifa kaliti (s3, p1, a12)
-timers: dict[int, asyncio.Task] = {}
-quizzes: dict[int, dict] = {}
-waiting: dict[int, tuple] = {}    # uid -> ("classname",) | ("assign", class_id)
-tts_cache: dict[str, str] = {}    # kalit -> telegram file_id
-
-
-# ---------- yordamchilar ----------
-def B(text, data):
-    return InlineKeyboardButton(text=text, callback_data=data)
-
-
-def K(*rows):
-    return InlineKeyboardMarkup(inline_keyboard=[list(r) for r in rows])
-
-
-class Seen(BaseMiddleware):
-    async def __call__(self, handler, event, data):
-        u = data.get("event_from_user")
-        if u and not u.is_bot:
-            data["is_new"] = await db.touch_user(u.id, u.full_name, u.username)
-        return await handler(event, data)
-
-
-dp.message.outer_middleware(Seen())
-dp.callback_query.outer_middleware(Seen())
-
-
-def is_private(m: Message) -> bool:
-    return m.chat.type == "private"
-
-
-def menu_kb(private=True):
-    rows = [[B("🎯 Mashq", "m:task"), B("⏱ Monolog", "m:p2")],
-            [B("📚 Xatolarim", "m:mis"), B("🔤 Lug'at", "m:vocab")],
-            [B("📊 Statistika", "m:stats"), B("👥 Taklif", "m:ref")]]
-    if WEBAPP_URL and private:
-        rows.append([InlineKeyboardButton(text="📱 Ilovani ochish", web_app=WebAppInfo(url=WEBAPP_URL + "/app"))])
-    return K(*rows)
-
-
-HELP = """🎙 Arabcha ovozli xabar yuboring — grammatikasini tekshirib, xatolarni tushuntiraman.
+HELP = """🎙 Arabcha ovozli xabar yuboring yoki arabcha gap yozing — grammatikasini tekshirib, xatolarni tushuntiraman.
 Guruhga qo'shsangiz, u yerdagi ovozli xabarlarni ham tekshiraman.
 
 /mashq — savol berib, javobingizni baholayman
 /monolog — 1 daqiqa tayyorlanish + 2 daqiqa gapirish
-/xatolarim — xatolar daftari va test
+/test — grammatika testlari (kaana, inna, idofa, jam' ...)
+/takrorlash — bugungi takrorlash (1 → 3 → 7 → 14 kun)
+/xatolarim — xatolar daftari
+/qoidalar — qoidalar kutubxonasi
+/reja — haftalik shaxsiy reja
+/eksport — PDF (HTML) va Anki kartochkalari
 /lugat, /soz — lug'at kartochkalari, kunning so'zi
 /stats — mezonlar bo'yicha o'sishingiz
 /taklif — do'stni taklif qilish
 /sinf_yarat, /sinflarim — o'qituvchilar uchun
 /vazifalar, /qoshilish KOD — o'quvchilar uchun
-/haftalik, /kunlik — xabarnomalarni yoqish/o'chirish"""
+/haftalik, /kunlik, /eslatma — xabarnomalarni yoqish/o'chirish"""
 
 
 async def resolve_task(key):
@@ -110,6 +65,11 @@ async def resolve_task(key):
             r = await db.one("SELECT prompt FROM assignments WHERE id=?", int(ident))
             if r:
                 return f"📝 {r['prompt']}", f"O'qituvchi vazifasi: {r['prompt']}"
+        if kind == "d":
+            pid, day = ident.split(".")
+            r = await db.one("SELECT prompt FROM plan_days WHERE plan_id=? AND day=?", int(pid), int(day))
+            if r:
+                return f"📝 {r['prompt']}", f"Haftalik reja vazifasi: {r['prompt']}"
     except (ValueError, IndexError):
         pass
     return None
@@ -119,11 +79,11 @@ def render(a, overall, prev, task_text):
     L = []
     if task_text:
         L += [task_text, ""]
-    L += [f"🎧 Siz aytdingiz:\n{a.transcript}", "", f"✅ To'g'ri varianti:\n{a.corrected}", "",
+    L += [f"🎧 Siz {'yozdingiz' if a.scores.talaffuz is None else 'aytdingiz'}:\n{a.transcript}", "", f"✅ To'g'ri varianti:\n{a.corrected}", "",
           f"🇺🇿 {a.translation}", ""]
     delta = f" ({prev} → {overall}, {overall - prev:+d})" if prev is not None else ""
     L.append(f"📊 Ball: {overall}/100{delta} · Daraja: {C.level_of(overall)}")
-    L.append(" · ".join(f"{C.CRIT_UZ[k]} {getattr(a.scores, k)}" for k in C.CRIT))
+    L.append(" · ".join(f"{C.CRIT_UZ[k]} {getattr(a.scores, k)}" for k in C.CRIT if getattr(a.scores, k) is not None))
     L.append("")
     if a.errors:
         L.append(f"📌 Xatolar ({len(a.errors)}):")
@@ -136,12 +96,16 @@ def render(a, overall, prev, task_text):
     return "\n".join(L)
 
 
-def result_kb(aid, has_task):
+def result_kb(aid, has_task, has_errors=False):
     first = [B("🗣 Namunani eshitish", f"tts:{aid}")]
     if has_task:
         first.append(B("🔁 Qayta urinish", f"retry:{aid}"))
-    return K(first, [B("🖼 Natija kartasi", f"card:{aid}"), B("📚 Xatolarim", "m:mis")],
-             [B("👍", f"fb:{aid}:1"), B("👎", f"fb:{aid}:0")])
+    rows = [first]
+    if has_errors:
+        rows.append([B("📖 Qoidalarni o'qish", f"rls:{aid}")])
+    rows += [[B("🖼 Natija kartasi", f"card:{aid}"), B("📚 Xatolarim", "m:mis")],
+             [B("👍", f"fb:{aid}:1"), B("👎", f"fb:{aid}:0")]]
+    return K(*rows)
 
 
 async def send_long(m: Message, status: Message, text: str, markup):
@@ -202,13 +166,19 @@ async def help_cmd(m: Message):
 async def on_menu(cb: CallbackQuery):
     await cb.answer()
     fn = {"task": do_task, "p2": do_p2, "mis": do_mistakes, "vocab": do_vocab, "stats": do_stats,
-          "ref": do_ref}[cb.data[2:]]
+          "ref": do_ref, "tx": extra.do_topics, "rev": extra.do_review, "rules": extra.do_rules,
+          "plan": extra.do_plan, "export": extra.do_export}[cb.data[2:]]
     await fn(cb.message, cb.from_user.id)
 
 
 # ---------- ovozli xabarni tekshirish ----------
 @dp.message(F.voice)
 async def on_voice(m: Message):
+    await run_check(m, voice=m.voice)
+
+
+async def run_check(m: Message, voice=None, text=None):
+    """Ovozli yoki matnli javobni tekshiradi (bitta umumiy yo'l)."""
     uid = m.from_user.id
     if not await db.use_check(uid, FREE_DAILY):
         return await m.reply("🔒 Bugungi bepul tekshiruvlar tugadi. Do'st taklif qilib bonus oling (/taklif) "
@@ -217,30 +187,35 @@ async def on_voice(m: Message):
     task = await resolve_task(key)
     if key and not task:
         key = None
-    status = await m.reply("⏳ Tinglanmoqda...")
+    status = await m.reply("⏳ Tinglanmoqda..." if voice else "⏳ Tekshirilmoqda...")
     try:
-        buf = io.BytesIO()
-        await bot.download(m.voice, destination=buf)
-        async with gate:
-            a = await ai.analyze(buf.getvalue(), task[1] if task else None)
+        if voice:
+            buf = io.BytesIO()
+            await bot.download(voice, destination=buf)
+            async with gate:
+                a = await ai.analyze(buf.getvalue(), task[1] if task else None)
+        else:
+            async with gate:
+                a = await ai.analyze_text(text, task[1] if task else None)
     except Exception:
         logging.exception("tahlil xatosi")
         return await status.edit_text("Xatolik yuz berdi. Birozdan keyin qayta urinib ko'ring.")
     if not a.is_arabic:
-        return await status.edit_text("Arabcha nutq eshitilmadi. Aniqroq, arabcha gapirib qayta yuboring.")
-    overall = round(sum(getattr(a.scores, k) for k in C.CRIT) / len(C.CRIT))
+        return await status.edit_text("Arabcha nutq/matn topilmadi. Arabcha gapirib yoki yozib qayta yuboring.")
+    vals = [getattr(a.scores, k) for k in C.CRIT if getattr(a.scores, k) is not None]
+    overall = round(sum(vals) / len(vals))
     prev = None
     if key:
         prev = await db.one("SELECT overall FROM attempts WHERE user_id=? AND task_key=? ORDER BY id DESC LIMIT 1",
                             uid, key)
     asg = int(key[1:]) if key and key[0] == "a" else None
-    kind = "group" if not is_private(m) else ("task" if key else "free")
+    kind = "group" if not is_private(m) else ("task" if key else ("text" if text else "free"))
     aid = await db.add_attempt(uid, m.chat.id, kind, key, asg, overall, a)
     await db.add_mistakes(uid, aid, a.errors)
     if key:
         pending.pop(uid, None)
-    text = render(a, overall, prev["overall"] if prev else None, task[0] if task else None)
-    await send_long(m, status, text, result_kb(aid, bool(key)))
+    out = render(a, overall, prev["overall"] if prev else None, task[0] if task else None)
+    await send_long(m, status, out, result_kb(aid, bool(key), bool(a.errors)))
 
 
 @dp.callback_query(F.data.startswith("fb:"))
@@ -385,15 +360,19 @@ async def do_mistakes(m: Message, uid: int):
     if not s["mistakes"]:
         return await m.answer("📚 Xatolar daftari hozircha bo'sh. Ovozli xabar yuboring 🎙")
     tot = s["mistakes"]
-    L = ["📚 Xatolar daftari", f"Turli xatolar: {tot} · O'zlashtirilgan: {s['mastered']} · Takrorlash kerak: {tot - s['mastered']}"]
+    due, _ = await db.due_counts(uid)
+    L = ["📚 Xatolar daftari", f"Turli xatolar: {tot} · O'zlashtirilgan: {s['mastered']} · Bugun takrorlash: {due}"]
     top = s["top_errors"][0]
     total_hits = sum(e["n"] for e in s["top_errors"])
     L += ["", f"🔥 Eng ko'p takrorlanadigan tur: {C.TYPE_UZ[top['type']]} — {int(top['n'])} marta ({round(top['n'] * 100 / total_hits)}%)",
           "Turlar: " + " · ".join(f"{C.TYPE_UZ[e['type']]} {int(e['n'])}" for e in s["top_errors"])]
     last = await db.all("SELECT type,wrong,right FROM mistakes WHERE user_id=? ORDER BY id DESC LIMIT 5", uid)
     L += ["", "Oxirgilari:"] + [f"• ❌ {x['wrong']} → ✅ {x['right']} ({C.TYPE_UZ[x['type']]})" for x in last]
-    await m.answer("\n".join(L), reply_markup=K([B("🧪 Test qilish", "quiz:all")],
-                                                [B(f"🎯 {C.TYPE_UZ[top['type']]} bo'yicha test", "quiz:top")]))
+    rows = [[B("🧪 Test qilish", "quiz:all")], [B(f"🎯 {C.TYPE_UZ[top['type']]} bo'yicha test", "quiz:top")]]
+    if due:
+        rows.insert(0, [B(f"🔁 Bugungi takrorlash ({due})", "quiz:due")])
+    rows.append([B("📖 Qoidalar", "m:rules"), B("📤 Eksport", "m:export")])
+    await m.answer("\n".join(L), reply_markup=K(*rows))
 
 
 @dp.message(Command("xatolarim"))
@@ -410,10 +389,13 @@ async def on_quiz(cb: CallbackQuery):
         t = await db.one("SELECT type FROM mistakes WHERE user_id=? GROUP BY type ORDER BY COUNT(*) DESC LIMIT 1", uid)
         if t:
             cond, args = " AND type=?", [uid, t["type"]]
+    if cb.data == "quiz:due":
+        cond, args = " AND COALESCE(due,0)<=?", [uid, int(time.time())]
     rows = await db.all(f"SELECT * FROM mistakes WHERE user_id=? AND mastered=0{cond} "
-                        "ORDER BY correct ASC, asked ASC, RANDOM() LIMIT 5", *args)
+                        "ORDER BY COALESCE(due,0) ASC, RANDOM() LIMIT 5", *args)
     if not rows:
-        return await m.answer("Test uchun xato qolmadi — hammasi o'zlashtirilgan! 🎉")
+        return await m.answer("Bugun takrorlash kerak xato yo'q 🎉" if cb.data == "quiz:due"
+                              else "Test uchun xato qolmadi — hammasi o'zlashtirilgan! 🎉")
     st = await m.answer("🧪 Test tayyorlanmoqda...")
     try:
         qs = await ai.make_quiz(rows)
@@ -444,8 +426,7 @@ async def on_qa(cb: CallbackQuery):
     q = z["qs"][z["i"]]
     ok = int(j) == q["answer"]
     z["ok"] += ok
-    await db.run("UPDATE mistakes SET asked=asked+1, correct=correct+?, "
-                 "mastered=CASE WHEN correct+?>=2 THEN 1 ELSE mastered END WHERE id=?", int(ok), int(ok), q["mistake_id"])
+    await db.srs_mistake(q["mistake_id"], ok)
     await cb.answer()
     verdict = "✅ To'g'ri!" if ok else f"❌ Noto'g'ri. To'g'ri javob: {q['options'][q['answer']]}"
     await cb.message.edit_text(f"{cb.message.text}\n\n{verdict}\n💡 {q['explanation']}")
@@ -453,8 +434,8 @@ async def on_qa(cb: CallbackQuery):
     if z["i"] < len(z["qs"]):
         return await ask_q(cb.message, uid)
     quizzes.pop(uid, None)
-    await cb.message.answer(f"🏁 Natija: {z['ok']}/{len(z['qs'])}\n2 marta to'g'ri topilgan xatolar "
-                            "«o'zlashtirilgan» bo'ladi.", reply_markup=K([B("🧪 Yana test", "quiz:all")],
+    await cb.message.answer(f"🏁 Natija: {z['ok']}/{len(z['qs'])}\nTo'g'ri topilgan xato 3, 7, 14 kundan keyin yana so'raladi; "
+                            "xato qilsangiz ertaga qaytadi. 4 marta ketma-ket to'g'ri bo'lsa «o'zlashtirilgan».", reply_markup=K([B("🧪 Yana test", "quiz:all")],
                                                                        [B("📚 Xatolarim", "m:mis")]))
 
 
@@ -507,8 +488,7 @@ async def on_vs(cb: CallbackQuery):
 async def on_vk(cb: CallbackQuery):
     await cb.answer()
     _, i, k = cb.data.split(":")
-    await db.run("INSERT OR REPLACE INTO vocab(user_id,word_id,known,ts) VALUES(?,?,?,?)",
-                 cb.from_user.id, int(i), int(k), int(time.time()))
+    await db.srs_vocab(cb.from_user.id, int(i), k == "1")
     await vocab_card(cb.message, cb.from_user.id, C.WORDS[int(i)][0])
 
 
@@ -535,9 +515,10 @@ async def cmd_word(m: Message):
     await m.answer(f"🌅 Kunning so'zi\n\n{C.WORDS[i][1]}\n— {C.WORDS[i][2]}", reply_markup=K([B("🗣 Eshitish", f"wtts:{i}")]))
 
 
-@dp.message(Command("kunlik", "haftalik"))
+@dp.message(Command("kunlik", "haftalik", "eslatma"))
 async def cmd_toggle(m: Message, command: CommandObject):
-    col, label = ("daily_word", "Kunning so'zi") if command.command == "kunlik" else ("weekly", "Haftalik xulosa")
+    col, label = {"kunlik": ("daily_word", "Kunning so'zi"), "haftalik": ("weekly", "Haftalik xulosa va reja"),
+                  "eslatma": ("srs", "Takrorlash eslatmasi")}[command.command]
     r = await db.one(f"SELECT {col} v FROM users WHERE id=?", m.from_user.id)
     new = 0 if r["v"] else 1
     await db.run(f"UPDATE users SET {col}=? WHERE id=?", new, m.from_user.id)
@@ -655,7 +636,7 @@ async def on_cls(cb: CallbackQuery):
     n = (await db.one("SELECT COUNT(*) n FROM members WHERE class_id=?", c["id"]))["n"]
     await cb.message.answer(f"👩‍🏫 {c['name']}\nO'quvchilar: {n}\nHavola: https://t.me/{me.username}?start=join_{c['code']}",
                             reply_markup=K([B("📊 Natijalar", f"clr:{c['id']}"), B("📋 Vazifalar holati", f"clt:{c['id']}")],
-                                           [B("📝 Vazifa berish", f"cla:{c['id']}")]))
+                                           [B("📝 Vazifa berish", f"cla:{c['id']}"), B("📅 7 kunlik reja", f"clp:{c['id']}")]))
 
 
 @dp.callback_query(F.data.startswith("clr:"))
@@ -716,9 +697,13 @@ async def on_text(m: Message):
         return
     w = waiting.pop(m.from_user.id, None)
     if not w:
+        if len(AR.findall(m.text)) >= 3:  # arabcha matn - yozma tekshiruv
+            await run_check(m, text=m.text)
         return
     if w[0] == "classname":
         return await create_class(m, m.text.strip())
+    if w[0] == "plan":
+        return await extra.class_plan_from_text(m, w[1], m.text.strip())
     cid, uid = w[1], m.from_user.id
     c = await db.one("SELECT * FROM classes WHERE id=? AND teacher_id=?", cid, uid)
     if not c:
@@ -766,7 +751,7 @@ async def broadcast(rows, build):
             if text:
                 await bot.send_message(r["id"], text, reply_markup=kb)
         except TelegramForbiddenError:
-            await db.run("UPDATE users SET daily_word=0, weekly=0 WHERE id=?", r["id"])
+            await db.run("UPDATE users SET daily_word=0, weekly=0, srs=0 WHERE id=?", r["id"])
         except Exception:
             logging.exception("broadcast")
         await asyncio.sleep(0.05)
@@ -791,6 +776,9 @@ async def build_weekly(uid):
     return "\n".join(L), K([B("📚 Xatolarim", "m:mis"), B("📊 Statistika", "m:stats")])
 
 
+bg: set = set()
+
+
 async def scheduler():
     while True:
         try:
@@ -803,6 +791,13 @@ async def scheduler():
                 rows = await db.all("SELECT DISTINCT u.id FROM users u JOIN attempts a ON a.user_id=u.id "
                                     "WHERE u.weekly=1 AND a.ts>=?", int(time.time()) - 14 * 86400)
                 await broadcast(rows, build_weekly)
+                bg.add(t := asyncio.create_task(extra.weekly_plans()))  # sekin: alohida vazifada
+                t.add_done_callback(bg.discard)
+            if 18 <= now.hour < 21 and await db.meta_get("srs") != now.strftime("%Y-%m-%d"):
+                await db.meta_set("srs", now.strftime("%Y-%m-%d"))
+                await broadcast(await db.all("SELECT id FROM users WHERE srs=1"), extra.build_srs)
+            if now.hour >= 9:
+                await extra.send_plan_days()
         except Exception:
             logging.exception("scheduler")
         await asyncio.sleep(300)
@@ -812,7 +807,12 @@ async def main():
     await bot.set_my_commands([
         BotCommand(command="mashq", description="Savolga ovoz bilan javob"),
         BotCommand(command="monolog", description="Monolog: 1 daq tayyorlanish + 2 daq gapirish"),
-        BotCommand(command="xatolarim", description="Xatolar daftari va test"),
+        BotCommand(command="test", description="Grammatika testlari"),
+        BotCommand(command="takrorlash", description="Bugungi takrorlash"),
+        BotCommand(command="reja", description="Haftalik shaxsiy reja"),
+        BotCommand(command="xatolarim", description="Xatolar daftari"),
+        BotCommand(command="qoidalar", description="Qoidalar kutubxonasi"),
+        BotCommand(command="eksport", description="PDF (HTML) va Anki"),
         BotCommand(command="lugat", description="Lug'at kartochkalari"),
         BotCommand(command="soz", description="Kunning so'zi"),
         BotCommand(command="stats", description="Statistika"),
@@ -821,6 +821,7 @@ async def main():
         BotCommand(command="vazifalar", description="O'quvchi: vazifalarim"),
         BotCommand(command="yordam", description="Yordam"),
     ])
+    dp.include_router(extra.router)
     runner = await start_web(db, TOKEN, ADMIN_KEY, PORT)
     sched = asyncio.create_task(scheduler())
     try:

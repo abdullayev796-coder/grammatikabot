@@ -72,3 +72,18 @@ WORDS = [(k, ar, uz) for k, (_, ws) in VOCAB.items() for ar, uz in ws]
 
 def theme_ids(theme: str) -> list[int]:
     return [i for i, w in enumerate(WORDS) if w[0] == theme]
+
+
+# Grammatika mavzulari (matnli testlar uchun): kalit -> (sarlavha, AI uchun izoh)
+TOPICS = {
+    "kaana": ("Kaana va uning opalari", "كان وأخواتها: اسم كان مرفوع وخبرها منصوب (كان، أصبح، ليس، صار، ظل)"),
+    "inna": ("Inna va uning opalari", "إن وأخواتها: اسم إن منصوب وخبرها مرفوع (إن، أن، لكن، ليت، لعل)"),
+    "idofa": ("Idofa (izofa)", "الإضافة: المضاف والمضاف إليه المجرور، حذف التنوين وأل من المضاف"),
+    "jam": ("Jam' (ko'plik) shakllari", "الجمع: جمع المذكر السالم، المؤنث السالم، جمع التكسير الشائع"),
+    "irob": ("I'rob: marfu', mansub, majrur", "الإعراب: علامات الرفع والنصب والجر في الأسماء"),
+    "fiil": ("Fe'l tuslanishi", "تصريف الفعل الماضي والمضارع مع الضمائر"),
+    "sifat": ("Sifat va mavsuf moslashuvi", "النعت والمنعوت: المطابقة في الجنس والعدد والتعريف والإعراب"),
+    "adad": ("Sanoq sonlar (adad va ma'dud)", "العدد والمعدود: مخالفة العدد للمعدود من 3 إلى 10"),
+    "jar": ("Jar harflari", "حروف الجر ومجرورها: في، على، من، إلى، عن، ب، ل"),
+    "nafy": ("Inkor shakllari", "النفي: ما، لا، لم، لن، ليس وما بعدها من حركات"),
+}

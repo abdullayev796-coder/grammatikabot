@@ -22,6 +22,7 @@ from aiogram.types import (BotCommand, BufferedInputFile, CallbackQuery, InlineK
 import ai
 import content as C
 import extra
+import pay
 from card import make_card
 from core import (ADMIN_KEY, B, FREE_DAILY, K, PORT, REF_BONUS, TOKEN, WEBAPP_URL, bot, db, dp, gate, is_private,
                   menu_kb, pending, quizzes, timers, tts_cache, waiting)
@@ -45,7 +46,8 @@ Guruhga qo'shsangiz, u yerdagi ovozli xabarlarni ham tekshiraman.
 /stats — mezonlar bo'yicha o'sishingiz
 /taklif — do'stni taklif qilish
 /sinf_yarat, /sinflarim — o'qituvchilar uchun
-/vazifalar, /qoshilish KOD — o'quvchilar uchun
+/vazifalar, /qoshilish KOD — o'quvchilar uchun (bepul)
+/premium — o'qituvchi tarifi (sinf funksiyalari)
 /haftalik, /kunlik, /eslatma — xabarnomalarni yoqish/o'chirish"""
 
 
@@ -166,7 +168,7 @@ async def help_cmd(m: Message):
 async def on_menu(cb: CallbackQuery):
     await cb.answer()
     fn = {"task": do_task, "p2": do_p2, "mis": do_mistakes, "vocab": do_vocab, "stats": do_stats,
-          "ref": do_ref, "tx": extra.do_topics, "rev": extra.do_review, "rules": extra.do_rules,
+          "ref": do_ref, "prem": pay.do_premium, "tx": extra.do_topics, "rev": extra.do_review, "rules": extra.do_rules,
           "plan": extra.do_plan, "export": extra.do_export}[cb.data[2:]]
     await fn(cb.message, cb.from_user.id)
 
@@ -585,6 +587,8 @@ async def create_class(m: Message, name: str):
 async def cmd_class_new(m: Message, command: CommandObject):
     if not is_private(m):
         return await m.answer("Sinfni shaxsiy chatda yarating.")
+    if not await pay.gate_teacher(m, m.from_user.id):
+        return
     if command.args:
         return await create_class(m, command.args.strip())
     waiting[m.from_user.id] = ("classname",)
@@ -645,6 +649,8 @@ async def on_clr(cb: CallbackQuery):
     if not c:
         return
     await cb.answer()
+    if not await pay.gate_teacher(cb.message, cb.from_user.id):
+        return
     rows = await db.all(
         "SELECT u.name, COUNT(a.id) n, ROUND(AVG(a.overall)) avg, MAX(a.ts) last FROM members mb "
         "JOIN users u ON u.id=mb.user_id LEFT JOIN attempts a ON a.user_id=u.id "
@@ -664,6 +670,8 @@ async def on_clt(cb: CallbackQuery):
     if not c:
         return
     await cb.answer()
+    if not await pay.gate_teacher(cb.message, cb.from_user.id):
+        return
     members = await db.all("SELECT u.id, u.name FROM members mb JOIN users u ON u.id=mb.user_id WHERE mb.class_id=?", c["id"])
     asg = await db.all("SELECT id, prompt FROM assignments WHERE class_id=? ORDER BY id DESC LIMIT 5", c["id"])
     if not asg:
@@ -687,6 +695,8 @@ async def on_cla(cb: CallbackQuery):
     if not c:
         return
     await cb.answer()
+    if not await pay.gate_teacher(cb.message, cb.from_user.id):
+        return
     waiting[cb.from_user.id] = ("assign", c["id"])
     await cb.message.answer(f"«{c['name']}» uchun vazifa matnini yuboring (arabcha yoki o'zbekcha):")
 
@@ -706,7 +716,7 @@ async def on_text(m: Message):
         return await extra.class_plan_from_text(m, w[1], m.text.strip())
     cid, uid = w[1], m.from_user.id
     c = await db.one("SELECT * FROM classes WHERE id=? AND teacher_id=?", cid, uid)
-    if not c:
+    if not c or not await pay.has_sub(uid):
         return
     aid = await db.run("INSERT INTO assignments(class_id,prompt,ts) VALUES(?,?,?)", cid, m.text.strip()[:500], int(time.time()))
     members = await db.all("SELECT user_id FROM members WHERE class_id=?", cid)
@@ -796,6 +806,9 @@ async def scheduler():
             if 18 <= now.hour < 21 and await db.meta_get("srs") != now.strftime("%Y-%m-%d"):
                 await db.meta_set("srs", now.strftime("%Y-%m-%d"))
                 await broadcast(await db.all("SELECT id FROM users WHERE srs=1"), extra.build_srs)
+            if 10 <= now.hour < 12 and await db.meta_get("subwarn") != now.strftime("%Y-%m-%d"):
+                await db.meta_set("subwarn", now.strftime("%Y-%m-%d"))
+                await pay.expiry_warnings()
             if now.hour >= 9:
                 await extra.send_plan_days()
         except Exception:
@@ -819,9 +832,18 @@ async def main():
         BotCommand(command="taklif", description="Do'stni taklif qilish"),
         BotCommand(command="sinf_yarat", description="O'qituvchi: sinf yaratish"),
         BotCommand(command="vazifalar", description="O'quvchi: vazifalarim"),
+        BotCommand(command="premium", description="O'qituvchi tarifi"),
+        BotCommand(command="paysupport", description="To'lov bo'yicha yordam"),
         BotCommand(command="yordam", description="Yordam"),
     ])
+    if WEBAPP_URL:  # chat pastidagi doimiy "Ilova" tugmasi
+        try:
+            from aiogram.types import MenuButtonWebApp
+            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="📱 Ilova", web_app=WebAppInfo(url=WEBAPP_URL + "/app")))
+        except Exception:
+            logging.exception("menyu tugmasini o'rnatib bo'lmadi")
     dp.include_router(extra.router)
+    dp.include_router(pay.router)
     runner = await start_web(db, TOKEN, ADMIN_KEY, PORT)
     sched = asyncio.create_task(scheduler())
     try:

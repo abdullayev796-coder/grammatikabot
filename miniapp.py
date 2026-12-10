@@ -1,9 +1,11 @@
 """Telegram Mini App uchun JSON API. Har bir funksiya: (user, query, body) -> dict.
 Foydalanuvchi web.py'da initData imzosi bilan tekshirilgandan keyin keladi."""
+import asyncio
 import json
 import logging
 import random
 import re
+import secrets
 import time
 from datetime import date, datetime
 
@@ -11,6 +13,7 @@ from aiogram.types import LabeledPrice
 
 import ai
 import content as C
+import extra
 import pay
 from core import FREE_DAILY, bot, db, gate
 from db import TZ
@@ -202,8 +205,12 @@ async def classes(user, q, body):
                     "SELECT u.name, COUNT(a.id) n, ROUND(AVG(a.overall)) avg, MAX(a.ts) last FROM members mb "
                     "JOIN users u ON u.id=mb.user_id LEFT JOIN attempts a ON a.user_id=u.id "
                     "WHERE mb.class_id=? GROUP BY u.id ORDER BY avg DESC", c["id"])
+                alist = []
+                for a in await db.all("SELECT id, prompt FROM assignments WHERE class_id=? ORDER BY id DESC LIMIT 5", c["id"]):
+                    done = (await db.one("SELECT COUNT(DISTINCT user_id) n FROM attempts WHERE assignment_id=?", a["id"]))["n"]
+                    alist.append({"id": a["id"], "prompt": a["prompt"], "done": done})
                 asg = (await db.one("SELECT COUNT(*) n FROM assignments WHERE class_id=?", c["id"]))["n"]
-                res.append({"id": c["id"], "name": c["name"], "code": c["code"], "assignments": asg,
+                res.append({"id": c["id"], "name": c["name"], "code": c["code"], "assignments": asg, "asg": alist,
                             "link": f"https://t.me/{out['bot']}?start=join_{c['code']}",
                             "members": [{"name": m["name"], "n": m["n"], "avg": int(m["avg"]) if m["avg"] is not None else None,
                                          "last": datetime.fromtimestamp(m["last"], TZ).strftime("%d.%m") if m["last"] else None}
@@ -222,9 +229,127 @@ async def classes(user, q, body):
     return out
 
 
+# ---------------- o'qituvchi: sinf yaratish, vazifa berish ----------------
+_bg: set = set()
+
+
+async def class_new(user, q, body):
+    uid, name = user["id"], str(body.get("name", "")).strip()[:60]
+    if len(name) < 2:
+        return {"error": "Sinf nomini yozing (kamida 2 belgi)."}
+    ok, note = await pay.teacher_ok(uid)
+    if not ok:
+        return {"error": "paywall"}
+    code = secrets.token_hex(3).upper()
+    cid = await db.run("INSERT INTO classes(teacher_id,name,code,ts) VALUES(?,?,?,?)", uid, name, code, int(time.time()))
+    return {"id": cid, "name": name, "code": code, "link": f"https://t.me/{await bot_username()}?start=join_{code}",
+            "note": note}
+
+
+async def class_join(user, q, body):
+    code = str(body.get("code", "")).strip().upper()
+    c = await db.one("SELECT * FROM classes WHERE code=?", code)
+    if not c:
+        return {"error": "Bunday sinf kodi topilmadi."}
+    await db.run("INSERT OR IGNORE INTO members(class_id,user_id,ts) VALUES(?,?,?)", c["id"], user["id"], int(time.time()))
+    return {"ok": True, "name": c["name"]}
+
+
+async def _notify(c, aid, prompt):
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🎙 Javob berish", callback_data=f"asg:{aid}")]])
+    for r in await db.all("SELECT user_id FROM members WHERE class_id=?", c["id"]):
+        try:
+            await bot.send_message(r["user_id"], f"📝 Yangi vazifa — {c['name']}\n\n{prompt}", reply_markup=kb)
+        except Exception:
+            pass
+        await asyncio.sleep(0.05)
+
+
+async def assign_new(user, q, body):
+    uid, prompt = user["id"], str(body.get("prompt", "")).strip()[:500]
+    c = await db.one("SELECT * FROM classes WHERE id=? AND teacher_id=?", body.get("class_id"), uid)
+    if not c:
+        return {"error": "Bu sinf sizniki emas."}
+    if len(prompt) < 3:
+        return {"error": "Vazifa matnini yozing."}
+    ok, note = await pay.teacher_ok(uid)
+    if not ok:
+        return {"error": "paywall"}
+    aid = await db.run("INSERT INTO assignments(class_id,prompt,ts) VALUES(?,?,?)", c["id"], prompt, int(time.time()))
+    n = (await db.one("SELECT COUNT(*) n FROM members WHERE class_id=?", c["id"]))["n"]
+    t = asyncio.create_task(_notify(c, aid, prompt))
+    _bg.add(t)
+    t.add_done_callback(_bg.discard)
+    return {"id": aid, "members": n, "note": note}
+
+
+async def assign_delete(user, q, body):
+    a = await db.one("SELECT a.id FROM assignments a JOIN classes c ON c.id=a.class_id WHERE a.id=? AND c.teacher_id=?",
+                     body.get("id"), user["id"])
+    if not a:
+        return {"error": "Topilmadi"}
+    await db.run("DELETE FROM assignments WHERE id=?", a["id"])
+    return {"ok": True}
+
+
+# ---------------- grammatika testlari ----------------
+_tests: dict = {}  # uid -> {sid, topic, qs}
+
+
+async def test_topics(user, q, body):
+    return {"topics": [{"key": k, "title": t} for k, (t, _) in C.TOPICS.items()]}
+
+
+async def test_start(user, q, body):
+    uid, key = user["id"], body.get("topic")
+    if key not in C.TOPICS:
+        return {"error": "Mavzu topilmadi"}
+    if not await db.use_check(uid, FREE_DAILY):
+        return {"error": "Bugungi bepul tekshiruvlar tugadi. Do'st taklif qilib bonus oling (botda /taklif)."}
+    try:
+        async with gate:
+            qs = await ai.make_exercises(*C.TOPICS[key])
+    except Exception:
+        logging.exception("miniapp test xatosi")
+        qs = []
+    if not qs:
+        return {"error": "Savollarni tayyorlab bo'lmadi, birozdan keyin qayta urinib ko'ring."}
+    sid = secrets.token_hex(4)
+    _tests[uid] = {"sid": sid, "topic": key, "qs": qs}
+    return {"sid": sid, "title": C.TOPICS[key][0],
+            "questions": [{"instruction": x["instruction"], "sentence": x["sentence"], "options": x["options"]} for x in qs]}
+
+
+async def test_answer(user, q, body):
+    uid, z = user["id"], _tests.get(user["id"])
+    try:
+        i, j = int(body.get("i")), int(body.get("j"))
+    except (TypeError, ValueError):
+        return {"error": "bad"}
+    if not z or z["sid"] != body.get("sid") or not 0 <= i < len(z["qs"]):
+        return {"error": "Sessiya tugagan. Testni qaytadan boshlang."}
+    x = z["qs"][i]
+    ok = j == x["answer"]
+    right = x["sentence"].replace("___", x["options"][x["answer"]])
+    added = False
+    if not ok and 0 <= j < len(x["options"]):
+        wrong = x["sentence"].replace("___", x["options"][j])
+        from types import SimpleNamespace as NS
+        await db.add_mistakes(uid, None, [NS(type=extra.KIND_TYPE.get(x["kind"], "nahw"), wrong=wrong, right=right,
+                                             rule=x["rule"], explanation=x["explanation"])])
+        added = True
+    return {"ok": ok, "answer": x["answer"], "right": right, "rule": x["rule"], "explanation": x["explanation"],
+            "added": added}
+
+
 ROUTES = {
     ("GET", "/api/home"): home, ("GET", "/api/mistakes"): mistakes, ("GET", "/api/review"): review,
     ("POST", "/api/review/answer"): review_answer, ("GET", "/api/vocab"): vocab, ("GET", "/api/vocab/cards"): vocab_cards,
     ("POST", "/api/check"): check, ("GET", "/api/plan"): plan, ("GET", "/api/premium"): premium,
     ("POST", "/api/invoice"): invoice, ("GET", "/api/classes"): classes,
+    ("POST", "/api/class/new"): class_new, ("POST", "/api/class/join"): class_join,
+    ("POST", "/api/assign"): assign_new, ("POST", "/api/assign/delete"): assign_delete,
+    ("GET", "/api/test/topics"): test_topics, ("POST", "/api/test/start"): test_start,
+    ("POST", "/api/test/answer"): test_answer,
 }

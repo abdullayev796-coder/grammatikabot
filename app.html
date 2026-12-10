@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="color-scheme" content="light dark">
+<title>Arab tili</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:var(--tg-theme-bg-color,#ffffff);
+  --fg:var(--tg-theme-text-color,#14201f);
+  --hint:var(--tg-theme-hint-color,#66777a);
+  --card:var(--tg-theme-secondary-bg-color,#f0f4f3);
+  --accent:#2a9d8f; --accent-d:#1f7a70; --on-accent:#fff;
+  --bad:#c0392b; --good:#1f8a5b; --warn:#d98b00;
+  --line:rgba(128,128,128,.24); --r:16px;
+  --tab-h:58px;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:var(--tg-theme-bg-color,#0f1819);--fg:var(--tg-theme-text-color,#e8f1ef);--hint:var(--tg-theme-hint-color,#8da3a0);
+        --card:var(--tg-theme-secondary-bg-color,#182426);--bad:#ff7a6b;--good:#4cc790;--warn:#f0b43c}
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif}
+body{padding-bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 12px)}
+main{padding:14px 14px 4px;max-width:640px;margin:0 auto}
+h2{font-size:20px;margin:0 0 10px} h3{font-size:13px;margin:22px 0 8px;color:var(--hint);text-transform:uppercase;letter-spacing:.06em}
+.muted{color:var(--hint)} small{font-size:13px}
+.ar{direction:rtl;unicode-bidi:isolate;font-family:"Amiri","Noto Naskh Arabic","Geeza Pro","Traditional Arabic","Segoe UI",system-ui,sans-serif;line-height:1.7}
+.card{background:var(--card);border-radius:var(--r);padding:14px}
+.row{display:flex;align-items:center;gap:10px}.sp{justify-content:space-between}.col{display:flex;flex-direction:column;gap:10px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{background:var(--card);border-radius:14px;padding:10px 6px;text-align:center}.tile b{display:block;font-size:24px;line-height:1.2}.tile span{font-size:12px;color:var(--hint)}
+.hero{background:linear-gradient(135deg,var(--accent-d),var(--accent));color:#fff;border-radius:20px;padding:18px}
+.hero h2{margin:0;font-size:22px}.hero .sub{opacity:.9;margin-top:4px}
+.badge{display:inline-block;background:rgba(255,255,255,.22);padding:2px 10px;border-radius:99px;font-size:13px;margin-right:6px}
+.btn{appearance:none;border:0;border-radius:14px;background:var(--accent);color:var(--on-accent);font:600 16px inherit;font-family:inherit;padding:13px 16px;width:100%;cursor:pointer}
+.btn:active{filter:brightness(.92)} .btn[disabled]{opacity:.5}
+.btn.ghost{background:transparent;color:var(--accent);border:1.5px solid var(--accent)}
+.btn.bad{background:var(--bad)} .btn.good{background:var(--good)} .btn.sm{width:auto;padding:8px 14px;font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{border:1px solid var(--line);border-radius:99px;padding:5px 12px;font-size:14px;background:transparent;color:var(--fg);font-family:inherit}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.bar{height:9px;border-radius:5px;background:var(--line);overflow:hidden;flex:1}.bar i{display:block;height:100%;background:var(--accent);border-radius:5px}
+.crit{display:grid;grid-template-columns:78px 1fr 34px;gap:10px;align-items:center;margin:9px 0}
+.crit .t{font-size:14px}.crit .v{text-align:right;font-weight:600}
+.spark{display:block;margin:-2px 0 0 88px;color:var(--hint);font-size:12px}
+.item{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}.item:last-child{border:0}
+.item .ic{font-size:22px;width:30px;text-align:center}.item .grow{flex:1;min-width:0}
+.item .grow small{display:block}
+.ellip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.big{font-size:44px;font-weight:700;line-height:1}
+.flash{min-height:260px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;padding:22px 16px}
+.flash .ar{font-size:34px}.flash .ar.sm{font-size:26px}
+.ok{color:var(--good)}.no{color:var(--bad)}
+.prog{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-bottom:14px}.prog i{display:block;height:100%;background:var(--accent);transition:width .25s}
+.pill{display:inline-block;font-size:12px;padding:2px 9px;border-radius:99px;background:var(--line);color:var(--hint)}
+.pill.due{background:rgba(217,139,0,.18);color:var(--warn)}
+textarea{width:100%;min-height:130px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);color:var(--fg);padding:12px;font-size:22px;font-family:inherit;resize:vertical}
+textarea:focus{outline:none;border-color:var(--accent)}
+details{border-top:1px solid var(--line);padding:10px 0}details:first-of-type{border-top:0}
+summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center}summary::-webkit-details-marker{display:none}
+.err{border-left:3px solid var(--bad);padding:2px 0 2px 10px;margin:10px 0}
+.price{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.price:last-child{border:0}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;height:calc(var(--tab-h) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);
+    background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line)}
+nav button{flex:1;border:0;background:none;color:var(--hint);font:500 11px inherit;font-family:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;position:relative}
+nav button i{font-style:normal;font-size:21px;line-height:1}nav button.on{color:var(--accent)}
+nav .dot{position:absolute;top:6px;left:calc(50% + 8px);min-width:17px;height:17px;border-radius:9px;background:var(--bad);color:#fff;font-size:11px;line-height:17px;padding:0 4px}
+#toast{position:fixed;left:50%;bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 16px);transform:translateX(-50%) translateY(20px);background:#111d;color:#fff;padding:10px 16px;border-radius:12px;opacity:0;transition:.25s;pointer-events:none;z-index:9;max-width:90%;text-align:center;font-size:14px}
+#toast.on{opacity:1;transform:translateX(-50%)}
+.skel{height:84px;border-radius:16px;background:linear-gradient(90deg,var(--card),var(--line),var(--card));background-size:200% 100%;animation:sk 1.2s infinite;margin-bottom:10px}
+@keyframes sk{to{background-position:-200% 0}}
+.center{text-align:center;padding:36px 8px}
+</style>
+</head>
+<body>
+<main id="view"></main>
+<nav id="tabs">
+  <button data-t="home"><i>🏠</i>Bosh</button>
+  <button data-t="review"><i>🔁</i>Takror<span class="dot" id="dueDot" hidden></span></button>
+  <button data-t="write"><i>✍️</i>Yozish</button>
+  <button data-t="vocab"><i>🔤</i>Lug'at</button>
+  <button data-t="more"><i>☰</i>Yana</button>
+</nav>
+<div id="toast"></div>
+
+<script>
+const tg = (window.Telegram && window.Telegram.WebApp) || {initData:'',ready(){},expand(){},close(){window.close()},openInvoice(){},openTelegramLink(){},
+  BackButton:{show(){},hide(){},onClick(){}},HapticFeedback:{}};
+try{tg.ready();tg.expand();}catch(e){}
+const view=document.getElementById('view');
+const E=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hap=(k='light')=>{try{tg.HapticFeedback.impactOccurred(k)}catch(e){}};
+const notif=(k)=>{try{tg.HapticFeedback.notificationOccurred(k)}catch(e){}};
+let tt;function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2400)}
+async function api(path,body){
+  const r=await fetch(path,{method:body?'POST':'GET',headers:{'X-Init-Data':tg.initData||'','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  if(r.status===401)throw {auth:true};
+  if(!r.ok)throw {http:r.status};
+  return r.json();
+}
+const skel='<div class="skel"></div><div class="skel"></div><div class="skel" style="height:140px"></div>';
+const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const num=n=>String(n).replace(/\B(?=(\d{3})+(?!\d))/g,' ');
+
+/* ---------- navigatsiya ---------- */
+const TABS=['home','review','write','vocab','more'];
+let cur='home',stack=[],seq=0;
+function go(name,push){if(push)stack.push(cur);else stack=[];cur=name;render()}
+function back(){cur=stack.pop()||'home';render()}
+try{tg.BackButton.onClick(back)}catch(e){}
+document.getElementById('tabs').onclick=e=>{const b=e.target.closest('button');if(b){hap();go(b.dataset.t)}};
+async function render(){
+  const my=++seq;
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===(TABS.includes(cur)?cur:'more')));
+  try{stack.length?tg.BackButton.show():tg.BackButton.hide()}catch(e){}
+  view.innerHTML=skel;window.scrollTo(0,0);
+  try{const html=await VIEWS[cur]();if(my===seq&&html!==undefined)view.innerHTML=html;if(my===seq&&AFTER[cur])AFTER[cur]()}
+  catch(e){if(my!==seq)return;
+    view.innerHTML=e&&e.auth?'<div class="center"><div class="big">🔒</div><h2>Ilovani Telegram ichidan oching</h2><p class="muted">Botdagi «📱 Ilova» tugmasi orqali kiring.</p></div>'
+      :'<div class="center"><div class="big">⚠️</div><h2>Yuklab bo\'lmadi</h2><p class="muted">Internetni tekshirib, qayta urinib ko\'ring.</p><button class="btn sm" onclick="render()">Qayta urinish</button></div>'}
+}
+window.go=go;window.render=render;window.back=back;
+const AFTER={};
+const VIEWS={};
+
+/* ---------- bosh sahifa ---------- */
+function spark(vals){
+  const v=vals.map((x,i)=>x==null?null:[i,x]).filter(Boolean);if(v.length<2)return '';
+  const pts=v.map(([i,x])=>`${6+i*34},${26-(x/100)*22}`).join(' ');
+  return `<svg class="spark" width="116" height="30" viewBox="0 0 116 30" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>${v.map(([i,x])=>`<circle cx="${6+i*34}" cy="${26-(x/100)*22}" r="2.5" fill="currentColor"/>`).join('')}</svg>`;
+}
+VIEWS.home=async()=>{
+  const d=await api('/api/home');window.__home=d;setDue(d.due);
+  const due=d.due.mistakes+d.due.words;
+  const crit=Object.values(d.criteria).map(c=>{const last=[...c.values].filter(x=>x!=null).pop();
+    return last==null?'':`<div class="crit"><span class="t">${E(c.name)}</span><div class="bar"><i style="width:${last}%"></i></div><span class="v">${last}</span></div>${spark(c.values)}`}).join('');
+  return `<div class="hero"><h2>Salom, ${E(d.name||'do\'st')} 👋</h2>
+    <div class="sub">${d.level?`<span class="badge">Daraja ${d.level}</span>`:''}<span class="badge">🔥 ${d.streak} kun</span></div></div>
+  <div class="grid3" style="margin-top:12px"><div class="tile"><b>${d.total}</b><span>tekshiruv</span></div>
+    <div class="tile"><b>${d.avg??'–'}</b><span>o'rtacha ball</span></div><div class="tile"><b>${d.mastered}/${d.mistakes}</b><span>o'zlashtirilgan</span></div></div>
+  ${due?`<div class="card" style="margin-top:12px"><div class="row sp"><div><b>Bugungi takrorlash</b><br><small class="muted">${d.due.mistakes} xato · ${d.due.words} so'z</small></div>
+    <button class="btn sm" onclick="go('review')">Boshlash</button></div></div>`:''}
+  ${d.total?`<h3>Mezonlar (4 hafta)</h3><div class="card">${crit||'<span class="muted">Ma\'lumot yetarli emas</span>'}</div>`:
+    `<div class="card center" style="margin-top:12px"><div class="big">🎙</div><p><b>Hali tekshiruv yo'q</b><br><span class="muted">Botga ovozli xabar yuboring yoki «Yozish» bo'limida arabcha gap yozing.</span></p><button class="btn sm" onclick="go('write')">Yozib tekshirish</button></div>`}
+  ${d.errors.length?`<h3>Eng ko'p xatolar</h3><div class="chips">${d.errors.map(e=>`<span class="chip">${E(e.name)} · ${e.n}</span>`).join('')}</div>`:''}
+  ${d.recent.length?`<h3>Oxirgi mashqlar</h3><div class="card">${d.recent.map(r=>`<div class="item" style="cursor:default"><div class="ic"><b>${r.overall}</b></div><div class="grow"><div class="ar ellip" style="font-size:18px">${E(r.text)}</div><small class="muted">${E(r.date)}</small></div></div>`).join('')}</div>`:''}`;
+};
+function setDue(due){const n=(due.mistakes||0)+(due.words||0);const el=document.getElementById('dueDot');el.hidden=!n;el.textContent=n>99?'99+':n}
+
+/* ---------- kartochkalar (takrorlash va lug'at uchun umumiy) ---------- */
+function cards({items,title,emptyHtml,doneHtml}){
+  let i=0,ok=0,flipped=false;
+  const draw=()=>{
+    if(!items.length){view.innerHTML=emptyHtml;return}
+    if(i>=items.length){notif('success');view.innerHTML=`<div class="center"><div class="big">🎉</div><h2>Tayyor!</h2><p class="muted">${ok} / ${items.length} ta to'g'ri esladingiz</p>${doneHtml||''}</div>`;return}
+    const c=items[i];
+    const front=c.k==='m'?`<span class="pill">${E(c.type_name)}</span><div class="ar no">${E(c.wrong)}</div><small class="muted">To'g'ri shaklni eslang</small>`:
+                `<div class="ar">${E(c.ar)}</div>`;
+    const back=c.k==='m'?`<div class="ar ok">${E(c.right)}</div><div>${E(c.rule||'')}</div><small class="muted">${E(c.explanation||'')}</small>`:
+                `<div class="ar sm">${E(c.ar)}</div><div style="font-size:22px">${E(c.uz)}</div>`;
+    view.innerHTML=`<div class="row sp"><h2 style="margin:0">${E(title)}</h2><span class="muted">${i+1}/${items.length}</span></div><div class="prog" style="margin-top:10px"><i style="width:${i/items.length*100}%"></i></div>
+      <div class="card flash" id="fc">${flipped?back:front}</div><div class="col" style="margin-top:14px" id="acts">
+      ${flipped?`<div class="row"><button class="btn bad" id="no">Esdan chiqdi</button><button class="btn good" id="yes">Esladim</button></div>`:`<button class="btn" id="flip">Javobni ko'rish</button>`}</div>`;
+    if(flipped){document.getElementById('yes').onclick=()=>ans(true);document.getElementById('no').onclick=()=>ans(false)}
+    else document.getElementById('flip').onclick=()=>{hap();flipped=true;draw()};
+  };
+  const ans=async ok2=>{const c=items[i];hap(ok2?'light':'medium');if(ok2)ok++;flipped=false;i++;draw();
+    try{const r=await api('/api/review/answer',{kind:c.k,id:c.id,ok:ok2});if(r.due)setDue(r.due)}catch(e){toast('Saqlab bo\'lmadi, internetni tekshiring')}};
+  draw();
+}
+
+/* ---------- takrorlash ---------- */
+VIEWS.review=async()=>{
+  const d=await api('/api/review');
+  const items=shuffle([...d.mistakes.map(x=>({k:'m',...x})),...d.words.map(x=>({k:'w',...x}))]);
+  setDue({mistakes:d.mistakes.length,words:d.words.length});
+  cards({items,title:'🔁 Takrorlash',
+    emptyHtml:'<div class="center"><div class="big">🎉</div><h2>Bugun takrorlash yo\'q</h2><p class="muted">Yangi xato va so\'zlar 1 → 3 → 7 → 14 kundan keyin avtomatik chiqadi.</p><button class="btn sm" onclick="go(\'vocab\')">Yangi so\'zlar o\'rganish</button></div>',
+    doneHtml:'<button class="btn" onclick="go(\'home\')">Bosh sahifa</button>'});
+  return undefined;
+};
+
+/* ---------- lug'at ---------- */
+VIEWS.vocab=async()=>{
+  const d=await api('/api/vocab');
+  return `<h2>🔤 Lug'at</h2><p class="muted" style="margin-top:-4px">Mavzuni tanlang va yangi so'zlarni o'rganing. Bilganlaringiz keyin o'zi takrorlanadi.</p>
+  <div class="col">${d.themes.map(t=>`<div class="card" data-th="${E(t.key)}" style="cursor:pointer"><div class="row sp"><b>${E(t.title)}</b><span class="muted">${t.known}/${t.total}</span></div>
+    <div class="bar" style="margin-top:10px"><i style="width:${t.total?t.known/t.total*100:0}%"></i></div></div>`).join('')}</div>`;
+};
+AFTER.vocab=()=>{view.querySelectorAll('[data-th]').forEach(el=>el.onclick=async()=>{
+  hap();view.innerHTML=skel;
+  try{const d=await api('/api/vocab/cards?theme='+encodeURIComponent(el.dataset.th));
+    cards({items:d.cards.map(x=>({k:'w',...x})),title:d.title,
+      emptyHtml:'<div class="center"><div class="big">🎉</div><h2>Mavzu tugadi!</h2><p class="muted">Hamma so\'zni bildingiz. Ular o\'z vaqtida takrorlashga chiqadi.</p><button class="btn sm" onclick="go(\'vocab\')">Mavzular</button></div>',
+      doneHtml:'<button class="btn" onclick="go(\'vocab\')">Mavzular</button>'});
+  }catch(e){toast('Yuklab bo\'lmadi')}})};
+
+/* ---------- yozma tekshiruv ---------- */
+VIEWS.write=async()=>`<h2>✍️ Yozib tekshirish</h2>
+  <p class="muted" style="margin-top:-4px">Arabcha gap yozing — grammatikasini tekshirib, xatolarni tushuntiraman.</p>
+  <textarea id="txt" class="ar" dir="rtl" lang="ar" maxlength="1500" placeholder="اكتب جملة بالعربية…"></textarea>
+  <div class="col" style="margin-top:12px"><button class="btn" id="go">Tekshirish</button>
+  <button class="btn ghost" id="voice">🎙 Ovoz bilan tekshirish (botga o'tish)</button></div><div id="res"></div>`;
+AFTER.write=()=>{
+  document.getElementById('voice').onclick=()=>{try{tg.close()}catch(e){}};
+  const go=document.getElementById('go'),txt=document.getElementById('txt'),res=document.getElementById('res');
+  go.onclick=async()=>{
+    if(txt.value.trim().length<3)return toast('Avval arabcha gap yozing');
+    go.disabled=true;go.textContent='Tekshirilmoqda…';res.innerHTML='<div class="skel" style="margin-top:14px;height:160px"></div>';
+    try{const r=await api('/api/check',{text:txt.value});
+      if(r.error){res.innerHTML=`<div class="card" style="margin-top:14px">⚠️ ${E(r.error)}</div>`;notif('error')}
+      else{res.innerHTML=resultHtml(r);notif('success');res.scrollIntoView({behavior:'smooth'})}
+    }catch(e){res.innerHTML='<div class="card" style="margin-top:14px">⚠️ Xatolik. Qayta urinib ko\'ring.</div>'}
+    go.disabled=false;go.textContent='Tekshirish';
+  };
+};
+function resultHtml(r){
+  return `<div class="card" style="margin-top:14px"><div class="row sp"><div><span class="big">${r.overall}</span><span class="muted">/100</span></div><span class="badge" style="background:var(--accent);color:#fff;font-size:15px">Daraja ${r.level}</span></div>
+    ${r.scores.map(s=>`<div class="crit"><span class="t">${E(s.name)}</span><div class="bar"><i style="width:${s.value}%"></i></div><span class="v">${s.value}</span></div>`).join('')}</div>
+    <h3>To'g'ri variant</h3><div class="card"><div class="ar ok" style="font-size:24px">${E(r.corrected)}</div><div class="muted" style="margin-top:6px">${E(r.translation)}</div></div>
+    ${r.errors.length?`<h3>Xatolar (${r.errors.length})</h3><div class="card">${r.errors.map(e=>`<div class="err"><span class="pill">${E(e.type)}</span>
+      <div class="ar" style="font-size:20px"><span class="no">${E(e.wrong)}</span> → <span class="ok">${E(e.right)}</span></div>
+      <div><b>${E(e.rule)}</b></div><small class="muted">${E(e.explanation)}</small><div class="ar" style="font-size:17px;margin-top:4px">${E(e.example)}</div></div>`).join('')}</div>
+      <p class="muted"><small>📚 Xatolar daftarga qo'shildi, 1 kundan keyin takrorlashga chiqadi.</small></p>`:'<div class="card center" style="margin-top:12px">🎉 Xato topilmadi!</div>'}
+    <div class="card" style="margin-top:12px">💬 ${E(r.summary)}</div>`;
+}
+
+/* ---------- yana ---------- */
+VIEWS.more=async()=>`<h2>Yana</h2><div class="card">
+  <div class="item" onclick="go('mistakes',1)"><div class="ic">📚</div><div class="grow"><b>Xatolar daftari</b><small class="muted">Barcha xatolar va qoidalar</small></div>›</div>
+  <div class="item" onclick="go('plan',1)"><div class="ic">📅</div><div class="grow"><b>Haftalik reja</b><small class="muted">Shaxsiy 7 kunlik reja</small></div>›</div>
+  <div class="item" onclick="go('classes',1)"><div class="ic">👩‍🏫</div><div class="grow"><b>Sinflar</b><small class="muted">O'qituvchi va o'quvchi</small></div>›</div>
+  <div class="item" onclick="go('premium',1)"><div class="ic">⭐</div><div class="grow"><b>O'qituvchi tarifi</b><small class="muted">Narxlar va holat</small></div>›</div>
+  <div class="item" onclick="tg.close()"><div class="ic">🤖</div><div class="grow"><b>Botga qaytish</b><small class="muted">Ovozli mashq, monolog, testlar</small></div>›</div></div>`;
+
+/* ---------- xatolar daftari ---------- */
+let misType='';
+VIEWS.mistakes=async()=>{
+  const d=await api('/api/mistakes'+(misType?'?type='+misType:''));
+  const chips=`<div class="chips" style="margin-bottom:12px"><button class="chip ${misType?'':'on'}" data-ty="">Hammasi</button>${Object.entries(d.types).map(([k,v])=>`<button class="chip ${misType===k?'on':''}" data-ty="${k}">${E(v)}${d.counts[k]?' · '+d.counts[k]:''}</button>`).join('')}</div>`;
+  if(!d.items.length)return `<h2>📚 Xatolar daftari</h2>${chips}<div class="card center">Bu yerda hozircha xato yo'q 🎉</div>`;
+  return `<h2>📚 Xatolar daftari</h2>${chips}<div class="card">${d.items.map(m=>`<details><summary><div class="grow" style="flex:1;min-width:0"><div class="ar ellip" style="font-size:19px"><span class="no">${E(m.wrong)}</span></div></div>
+    ${m.is_due?'<span class="pill due">takror</span>':''}${m.mastered?'<span class="pill">✓</span>':''}${m.times>1?`<span class="pill">×${m.times}</span>`:''}</summary>
+    <div class="ar ok" style="font-size:21px;margin-top:6px">${E(m.right)}</div><div style="margin-top:4px"><span class="pill">${E(m.type_name)}</span> <b>${E(m.rule||'')}</b></div><small class="muted">${E(m.explanation||'')}</small></details>`).join('')}</div>`;
+};
+AFTER.mistakes=()=>view.querySelectorAll('[data-ty]').forEach(b=>b.onclick=()=>{misType=b.dataset.ty;render()});
+
+/* ---------- reja ---------- */
+VIEWS.plan=async()=>{
+  const d=(await api('/api/plan')).plan;
+  if(!d)return `<h2>📅 Haftalik reja</h2><div class="card center"><div class="big">🗓</div><p><b>Hali reja yo'q</b><br><span class="muted">Har yakshanba xatolaringizga qarab reja tuziladi. Hoziroq tuzish uchun botda /reja yozing.</span></p><button class="btn sm" onclick="tg.close()">Botga o'tish</button></div>`;
+  return `<h2>📅 ${E(d.title)}</h2>${d.starts_in?`<p class="muted">Reja ${d.starts_in} kundan keyin boshlanadi.</p>`:''}
+  <h3>Bu haftaning yo'nalishlari</h3><div class="card">${d.focus.map((f,i)=>`<div style="margin:6px 0"><b>${i+1}. ${E(f.title)}</b><br><small class="muted">${E(f.why)}</small></div>`).join('')}</div>
+  <h3>Kunlar</h3><div class="card">${d.days.map(x=>`<details ${x.today?'open':''}><summary><span style="width:26px">${x.past?'✅':x.today?'👉':'▫️'}</span><div style="flex:1"><b>${x.day}-kun · ${E(x.title)}</b><br><small class="muted">${E(x.date)}${x.topic_title?' · '+E(x.topic_title):''}</small></div></summary>
+    <div style="white-space:pre-wrap;margin-top:8px">${E(x.lesson)}</div></details>`).join('')}</div>
+  <button class="btn" style="margin-top:12px" onclick="tg.close()">🧪 Botda mashq qilish</button>`;
+};
+
+/* ---------- tarif ---------- */
+VIEWS.premium=async()=>{
+  const d=await api('/api/premium'),s=d.status;
+  const st=s.active?`<span class="ok">✅ ${s.trial?'Bepul sinov':'Obuna faol'}: ${E(s.expires)} gacha (${s.days_left} kun)</span>`:
+    s.expires?`<span class="no">❌ Muddati tugagan (${E(s.expires)})</span>`:`<span class="muted">Obuna yo'q${d.trial_days?` · birinchi o'qituvchi amalida ${d.trial_days} kunlik sinov boshlanadi`:''}</span>`;
+  return `<h2>⭐ O'qituvchi tarifi</h2><div class="card"><p style="margin-top:0">Sinflar, vazifa berish, o'quvchilar natijasi va sinf uchun 7 kunlik reja.<br><b>O'quvchilar uchun hamma narsa bepul.</b></p><p style="margin-bottom:0">${st}</p></div>
+  <h3>Narxlar</h3><div class="card">${d.plans.map(p=>`<div class="price"><div><b>${E(p.name)}</b><br><small class="muted">${p.days} kun</small></div><div class="row">
+    <button class="btn sm" data-buy="${p.code}:xtr">${num(p.stars)} ⭐</button>${d.uzs_enabled?`<button class="btn sm ghost" data-buy="${p.code}:uzs">${num(p.uzs)} so'm</button>`:''}</div></div>`).join('')}</div>
+  <p class="muted"><small>To'lov Telegram ichida amalga oshadi. Savollar: botda /paysupport</small></p>`;
+};
+AFTER.premium=()=>view.querySelectorAll('[data-buy]').forEach(b=>b.onclick=async()=>{
+  const [plan,cur]=b.dataset.buy.split(':');b.disabled=true;
+  try{const r=await api('/api/invoice',{plan,cur});if(r.error){toast(r.error);b.disabled=false;return}
+    tg.openInvoice(r.url,st=>{b.disabled=false;if(st==='paid'){notif('success');toast('✅ To\'lov qabul qilindi');setTimeout(render,1500)}else if(st==='failed')toast('To\'lov amalga oshmadi')})}
+  catch(e){toast('Xatolik, qayta urinib ko\'ring');b.disabled=false}});
+
+/* ---------- sinflar ---------- */
+VIEWS.classes=async()=>{
+  const d=await api('/api/classes');let h='<h2>👩‍🏫 Sinflar</h2>';
+  if(d.teaching){
+    h+='<h3>Men o\'qituvchiman</h3>';
+    if(d.locked)h+=`<div class="card center"><div class="big">🔒</div><p><b>O'qituvchi tarifi kerak</b><br><span class="muted">Natijalar va vazifalar tarifdan keyin ochiladi. Sinflaringiz saqlanadi.</span></p><button class="btn sm" onclick="go('premium',1)">Tariflar</button></div>`;
+    else h+=d.teaching.map(c=>`<div class="card" style="margin-bottom:10px"><div class="row sp"><b>${E(c.name)}</b><span class="pill">${c.members.length} o'quvchi · ${c.assignments} vazifa</span></div>
+      ${c.members.length?`<table style="width:100%;margin-top:8px;border-collapse:collapse;font-size:14px"><tr class="muted"><td>O'quvchi</td><td align="right">Mashq</td><td align="right">Ball</td></tr>
+      ${c.members.map(m=>`<tr><td style="padding:5px 0">${E(m.name)}</td><td align="right">${m.n}</td><td align="right"><b>${m.avg??'–'}</b></td></tr>`).join('')}</table>`:'<p class="muted" style="margin:8px 0 0">Hali o\'quvchi yo\'q.</p>'}
+      <button class="btn ghost sm" style="margin-top:10px" data-link="${E(c.link)}">📨 Taklif havolasini ulashish</button></div>`).join('');
+  }
+  if(d.joined.length){h+='<h3>Men o\'quvchiman</h3>'+d.joined.map(c=>`<div class="card" style="margin-bottom:10px"><b>${E(c.name)}</b>
+    ${c.assignments.length?c.assignments.map(a=>`<div class="item" style="cursor:default"><div class="ic">${a.done?'✅':'📝'}</div><div class="grow"><div class="ellip">${E(a.prompt)}</div></div></div>`).join('')+'<button class="btn sm" style="margin-top:10px" onclick="tg.close()">🎙 Botda javob berish (/vazifalar)</button>':'<p class="muted" style="margin:6px 0 0">Hozircha vazifa yo\'q.</p>'}</div>`).join('')}
+  if(!d.teaching&&!d.joined.length)h+=`<div class="card center"><div class="big">🏫</div><p><b>Siz hali sinfda emassiz</b><br><span class="muted">O'qituvchi bergan havola orqali qo'shiling yoki botda /sinf_yarat bilan o'z sinfingizni oching.</span></p></div>`;
+  return h;
+};
+AFTER.classes=()=>view.querySelectorAll('[data-link]').forEach(b=>b.onclick=()=>{
+  const url='https://t.me/share/url?url='+encodeURIComponent(b.dataset.link)+'&text='+encodeURIComponent('Arab tili sinfiga qo\'shiling');
+  try{tg.openTelegramLink(url)}catch(e){navigator.clipboard&&navigator.clipboard.writeText(b.dataset.link);toast('Havola nusxalandi')}});
+
+render();
+</script>
+</body>
+</html>

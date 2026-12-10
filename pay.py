@@ -27,7 +27,9 @@ SUPPORT = os.getenv("SUPPORT_CONTACT", "admin")
 
 
 def _i(name, default):
-    return int(os.getenv(name, default))
+    """Raqamli o'zgaruvchi. "35000 SO'M" yoki "35 000" kabi yozilsa ham, faqat raqamlar olinadi."""
+    digits = "".join(ch for ch in os.getenv(name, "") if ch.isdigit())
+    return int(digits) if digits else int(default)
 
 
 # kod: (kun, nomi, Stars narxi, so'm narxi)
@@ -183,7 +185,7 @@ async def on_paid(m: Message):
         return await m.answer(f"To'lov qabul qilindi, lekin obunani yoqishda xato bo'ldi. "
                               f"Iltimos {SUPPORT} ga yozing va shu raqamni yuboring: {sp.telegram_payment_charge_id}")
     await m.answer(f"✅ To'lov qabul qilindi. Rahmat!\nO'qituvchi tarifi {fdate(exp)} gacha faol.\n\n"
-                   "Sinf yaratish: /sinf_yarat · Sinflarim: /sinflarim")
+                   "Sinf yaratish: /sinfyarat · Sinflarim: /sinflarim")
 
 
 @router.message(Command("paysupport"))

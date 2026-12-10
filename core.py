@@ -4,7 +4,8 @@ import logging
 import os
 
 from aiogram import BaseMiddleware, Bot, Dispatcher
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
+from aiogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, Message, ReplyKeyboardMarkup,
+                           WebAppInfo)
 
 from db import DB
 
@@ -42,15 +43,29 @@ def is_private(m: Message) -> bool:
     return m.chat.type == "private"
 
 
+# Pastki doimiy menyu: tugma matni -> amal kaliti (bot.py'dagi MENU_ACTIONS bilan bog'langan)
+MENU_ROWS = [["🎯 Mashq (ovoz)", "⏱ Monolog"],
+             ["🧪 Grammatika testi", "🔁 Takrorlash"],
+             ["📚 Xatolarim", "📖 Qoidalar"],
+             ["🔤 Lug'at", "📅 Haftalik reja"],
+             ["📊 Statistika", "👥 Taklif"],
+             ["👩‍🏫 Sinflar", "⭐ Tarif"],
+             ["📱 Ilovani ochish"]]
+MENU_TEXTS = {t for r in MENU_ROWS for t in r}
+
+
 def menu_kb(private=True):
-    rows = [[B("🎯 Mashq (ovoz)", "m:task"), B("⏱ Monolog", "m:p2")],
-            [B("🧪 Grammatika testi", "m:tx"), B("🔁 Takrorlash", "m:rev")],
-            [B("📚 Xatolarim", "m:mis"), B("📖 Qoidalar", "m:rules")],
-            [B("🔤 Lug'at", "m:vocab"), B("📅 Haftalik reja", "m:plan")],
-            [B("📊 Statistika", "m:stats"), B("👥 Taklif", "m:ref")]]
-    if WEBAPP_URL and private:
-        rows.append([InlineKeyboardButton(text="📱 Ilovani ochish", web_app=WebAppInfo(url=WEBAPP_URL + "/app"))])
-    return K(*rows)
+    """Shaxsiy chatda pastki doimiy tugmalar; guruhda hech narsa."""
+    if not private:
+        return None
+    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=t) for t in r] for r in MENU_ROWS],
+                               resize_keyboard=True, is_persistent=True, input_field_placeholder="Bo'limni tanlang")
+
+
+def app_kb():
+    if not WEBAPP_URL:
+        return None
+    return K([InlineKeyboardButton(text="📱 Ilovani ochish", web_app=WebAppInfo(url=WEBAPP_URL + "/app"))])
 
 
 class Seen(BaseMiddleware):

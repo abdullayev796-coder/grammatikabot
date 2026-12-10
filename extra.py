@@ -14,6 +14,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 import ai
 import content as C
+import pay
 from core import B, K, bot, db, gate, pending, waiting
 from db import TZ
 
@@ -259,6 +260,8 @@ async def send_plan_days():
         d = await db.one("SELECT * FROM plan_days WHERE plan_id=? AND day=? AND sent=0", p["id"], day)
         if not d:
             continue
+        if p["kind"] == "class" and not await pay.class_active(p["owner_id"]):
+            continue  # o'qituvchi obunasi tugagan: sinf rejasi to'xtaydi
         await db.run("UPDATE plan_days SET sent=1 WHERE plan_id=? AND day=?", p["id"], day)
         if p["kind"] == "user":
             targets = [p["owner_id"]]
@@ -297,6 +300,8 @@ async def on_clp(cb: CallbackQuery):
     if not c:
         return await cb.answer("Bu sinf sizniki emas", show_alert=True)
     await cb.answer()
+    if not await pay.gate_teacher(cb.message, cb.from_user.id):
+        return
     waiting[cb.from_user.id] = ("plan", c["id"])
     await cb.message.answer(f"«{c['name']}» uchun 7 kunlik reja mavzusini yozing.\n"
                             "Masalan: «Kaana va uning opalari, boshlang'ich daraja»")
@@ -304,7 +309,7 @@ async def on_clp(cb: CallbackQuery):
 
 async def class_plan_from_text(m: Message, cid: int, goal: str):
     c = await db.one("SELECT * FROM classes WHERE id=? AND teacher_id=?", cid, m.from_user.id)
-    if not c:
+    if not c or not await pay.has_sub(m.from_user.id):
         return
     st = await m.answer("⏳ Reja tuzilmoqda…")
     try:

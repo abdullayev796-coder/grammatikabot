@@ -25,7 +25,7 @@ import extra
 import pay
 from card import make_card
 from core import (ADMIN_KEY, B, FREE_DAILY, K, PORT, REF_BONUS, TOKEN, WEBAPP_URL, bot, db, dp, gate, is_private,
-                  MENU_TEXTS, app_kb, menu_kb, pending, quizzes, timers, tts_cache, waiting)
+                  BACK, MENU_TEXTS, SECTIONS, app_kb, menu_kb, pending, quizzes, timers, tts_cache, waiting)
 from db import TZ
 from web import start_web
 
@@ -725,9 +725,27 @@ async def do_open_app(m: Message, uid: int):
     await m.answer("📱 Ilovada: takrorlash, lug'at, testlar, yozma tekshiruv, reja va sinflar.", reply_markup=kb)
 
 
-MENU_ACTIONS = {"🎯 Mashq (ovoz)": do_task, "⏱ Monolog": do_p2, "🧪 Grammatika testi": extra.do_topics,
-                "🔁 Takrorlash": extra.do_review, "📚 Xatolarim": do_mistakes, "📖 Qoidalar": extra.do_rules,
-                "🔤 Lug'at": do_vocab, "📅 Haftalik reja": extra.do_plan, "📊 Statistika": do_stats,
+async def do_text_hint(m: Message, uid: int):
+    await m.answer("✍️ Arabcha gap yoki matn yuboring — grammatikasini tekshirib, xatolarni tushuntiraman.")
+
+
+async def do_vocab_cards(m: Message, uid: int):
+    await do_vocab(m, uid)
+
+
+async def do_tasks(m: Message, uid: int):
+    await cmd_tasks(m)
+
+
+async def do_word(m: Message, uid: int):
+    await cmd_word(m)
+
+
+MENU_ACTIONS = {"🎯 Mashq (ovoz)": do_task, "⏱ Monolog": do_p2, "📝 Vazifalarim": do_tasks,
+                "✍️ Matn tekshirish": do_text_hint, "📖 Qoidalar": extra.do_rules, "📖 Qoidalar kutubxonasi": extra.do_rules,
+                "🧪 Mavzuli test": extra.do_topics, "📚 Xatolarim": do_mistakes, "📤 Eksport": extra.do_export,
+                "🔤 Lug'at kartochkalari": do_vocab_cards, "🌅 Kunning so'zi": do_word,
+                "🔁 Takrorlash": extra.do_review, "📈 Statistikam": do_stats, "📅 Haftalik reja": extra.do_plan,
                 "👥 Taklif": do_ref, "👩‍🏫 Sinflar": do_classes, "⭐ Tarif": pay.do_premium,
                 "📱 Ilovani ochish": do_open_app}
 
@@ -736,9 +754,14 @@ MENU_ACTIONS = {"🎯 Mashq (ovoz)": do_task, "⏱ Monolog": do_p2, "🧪 Gramma
 async def on_menu_text(m: Message):
     if not is_private(m):
         return
-    uid = m.from_user.id
+    uid, t = m.from_user.id, m.text
     waiting.pop(uid, None)
-    await MENU_ACTIONS[m.text](m, uid)
+    if t == BACK:
+        return await m.answer("Bo'limni tanlang:", reply_markup=menu_kb(True))
+    if t in SECTIONS:
+        key, text = SECTIONS[t]
+        return await m.answer(text, reply_markup=menu_kb(True, key))
+    await MENU_ACTIONS[t](m, uid)
 
 
 @dp.message(F.text & ~F.text.startswith("/"))

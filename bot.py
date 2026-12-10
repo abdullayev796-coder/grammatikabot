@@ -836,6 +836,12 @@ async def main():
         BotCommand(command="paysupport", description="To'lov bo'yicha yordam"),
         BotCommand(command="yordam", description="Yordam"),
     ])
+    if WEBAPP_URL:  # chat pastidagi doimiy "Ilova" tugmasi
+        try:
+            from aiogram.types import MenuButtonWebApp
+            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="📱 Ilova", web_app=WebAppInfo(url=WEBAPP_URL + "/app")))
+        except Exception:
+            logging.exception("menyu tugmasini o'rnatib bo'lmadi")
     dp.include_router(extra.router)
     dp.include_router(pay.router)
     runner = await start_web(db, TOKEN, ADMIN_KEY, PORT)

@@ -25,7 +25,7 @@ import extra
 import pay
 from card import make_card
 from core import (ADMIN_KEY, B, FREE_DAILY, K, PORT, REF_BONUS, TOKEN, WEBAPP_URL, bot, db, dp, gate, is_private,
-                  menu_kb, pending, quizzes, timers, tts_cache, waiting)
+                  MENU_TEXTS, app_kb, menu_kb, pending, quizzes, timers, tts_cache, waiting)
 from db import TZ
 from web import start_web
 
@@ -45,7 +45,7 @@ Guruhga qo'shsangiz, u yerdagi ovozli xabarlarni ham tekshiraman.
 /lugat, /soz — lug'at kartochkalari, kunning so'zi
 /stats — mezonlar bo'yicha o'sishingiz
 /taklif — do'stni taklif qilish
-/sinf_yarat, /sinflarim — o'qituvchilar uchun
+/sinfyarat, /sinflarim — o'qituvchilar uchun
 /vazifalar, /qoshilish KOD — o'quvchilar uchun (bepul)
 /premium — o'qituvchi tarifi (sinf funksiyalari)
 /haftalik, /kunlik, /eslatma — xabarnomalarni yoqish/o'chirish"""
@@ -169,7 +169,7 @@ async def on_menu(cb: CallbackQuery):
     await cb.answer()
     fn = {"task": do_task, "p2": do_p2, "mis": do_mistakes, "vocab": do_vocab, "stats": do_stats,
           "ref": do_ref, "prem": pay.do_premium, "tx": extra.do_topics, "rev": extra.do_review, "rules": extra.do_rules,
-          "plan": extra.do_plan, "export": extra.do_export}[cb.data[2:]]
+          "plan": extra.do_plan, "export": extra.do_export, "newcls": do_new_class}[cb.data[2:]]
     await fn(cb.message, cb.from_user.id)
 
 
@@ -583,16 +583,22 @@ async def create_class(m: Message, name: str):
                    reply_markup=K([B("👩‍🏫 Sinf paneli", f"cls:{cid}")]))
 
 
-@dp.message(Command("sinf_yarat"))
+async def do_new_class(m: Message, uid: int):
+    if not await pay.gate_teacher(m, uid):
+        return
+    waiting[uid] = ("classname",)
+    await m.answer("Sinf nomini yuboring (masalan: Arab tili A1 guruhi):")
+
+
+@dp.message(Command("sinfyarat", "sinf_yarat"))
 async def cmd_class_new(m: Message, command: CommandObject):
     if not is_private(m):
         return await m.answer("Sinfni shaxsiy chatda yarating.")
-    if not await pay.gate_teacher(m, m.from_user.id):
-        return
     if command.args:
+        if not await pay.gate_teacher(m, m.from_user.id):
+            return
         return await create_class(m, command.args.strip())
-    waiting[m.from_user.id] = ("classname",)
-    await m.answer("Sinf nomini yuboring (masalan: Arab tili A1 guruhi):")
+    await do_new_class(m, m.from_user.id)
 
 
 async def join_class(m: Message, code: str):
@@ -619,7 +625,7 @@ async def cmd_classes(m: Message):
     rows = await db.all("SELECT c.id, c.name, (SELECT COUNT(*) FROM members WHERE class_id=c.id) n "
                         "FROM classes c WHERE teacher_id=? ORDER BY id DESC", m.from_user.id)
     if not rows:
-        return await m.answer("Sinfingiz yo'q. Yaratish: /sinf_yarat Sinf nomi")
+        return await m.answer("Sinfingiz yo'q. Yaratish: /sinfyarat Sinf nomi")
     await m.answer("👩‍🏫 Sinflaringiz:", reply_markup=K(*[[B(f"{r['name']} · {r['n']} o'quvchi", f"cls:{r['id']}")] for r in rows]))
 
 
@@ -699,6 +705,40 @@ async def on_cla(cb: CallbackQuery):
         return
     waiting[cb.from_user.id] = ("assign", c["id"])
     await cb.message.answer(f"«{c['name']}» uchun vazifa matnini yuboring (arabcha yoki o'zbekcha):")
+
+
+async def do_classes(m: Message, uid: int):
+    rows = await db.all("SELECT c.id, c.name, (SELECT COUNT(*) FROM members WHERE class_id=c.id) n "
+                        "FROM classes c WHERE teacher_id=? ORDER BY id DESC", uid)
+    if not rows:
+        return await m.answer("👩‍🏫 Sinflar\n\nO'qituvchi bo'lsangiz: /sinfyarat Sinf nomi\n"
+                              "O'quvchi bo'lsangiz: o'qituvchi bergan havolani oching yoki /qoshilish KOD\n"
+                              "Vazifalaringiz: /vazifalar", reply_markup=app_kb())
+    await m.answer("👩‍🏫 Sinflaringiz:", reply_markup=K(*[[B(f"{r['name']} · {r['n']} o'quvchi", f"cls:{r['id']}")] for r in rows]
+                                                      + [[B("➕ Yangi sinf", "m:newcls")]]))
+
+
+async def do_open_app(m: Message, uid: int):
+    kb = app_kb()
+    if not kb:
+        return await m.answer("Ilova hali sozlanmagan (WEBAPP_URL kerak).")
+    await m.answer("📱 Ilovada: takrorlash, lug'at, testlar, yozma tekshiruv, reja va sinflar.", reply_markup=kb)
+
+
+MENU_ACTIONS = {"🎯 Mashq (ovoz)": do_task, "⏱ Monolog": do_p2, "🧪 Grammatika testi": extra.do_topics,
+                "🔁 Takrorlash": extra.do_review, "📚 Xatolarim": do_mistakes, "📖 Qoidalar": extra.do_rules,
+                "🔤 Lug'at": do_vocab, "📅 Haftalik reja": extra.do_plan, "📊 Statistika": do_stats,
+                "👥 Taklif": do_ref, "👩‍🏫 Sinflar": do_classes, "⭐ Tarif": pay.do_premium,
+                "📱 Ilovani ochish": do_open_app}
+
+
+@dp.message(F.text.in_(MENU_TEXTS))
+async def on_menu_text(m: Message):
+    if not is_private(m):
+        return
+    uid = m.from_user.id
+    waiting.pop(uid, None)
+    await MENU_ACTIONS[m.text](m, uid)
 
 
 @dp.message(F.text & ~F.text.startswith("/"))
@@ -830,7 +870,7 @@ async def main():
         BotCommand(command="soz", description="Kunning so'zi"),
         BotCommand(command="stats", description="Statistika"),
         BotCommand(command="taklif", description="Do'stni taklif qilish"),
-        BotCommand(command="sinf_yarat", description="O'qituvchi: sinf yaratish"),
+        BotCommand(command="sinfyarat", description="O'qituvchi: sinf yaratish"),
         BotCommand(command="vazifalar", description="O'quvchi: vazifalarim"),
         BotCommand(command="premium", description="O'qituvchi tarifi"),
         BotCommand(command="paysupport", description="To'lov bo'yicha yordam"),

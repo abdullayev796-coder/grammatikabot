@@ -15,6 +15,7 @@ ADMIN_KEY = os.getenv("ADMIN_KEY", "")
 FREE_DAILY = int(os.getenv("FREE_DAILY", "0"))  # 0 = cheksiz
 REF_BONUS = int(os.getenv("REF_BONUS", "5"))
 PORT = int(os.getenv("PORT", "8080"))
+ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()}
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(TOKEN)

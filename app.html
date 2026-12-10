@@ -64,14 +64,21 @@ summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center}s
 .price{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.price:last-child{border:0}
 nav{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;height:calc(var(--tab-h) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);
     background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line)}
-nav button{flex:1;border:0;background:none;color:var(--hint);font:500 11px inherit;font-family:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;position:relative}
+nav button{flex:1;min-width:0;border:0;background:none;color:var(--hint);font:500 10.5px inherit;font-family:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;position:relative}
 nav button i{font-style:normal;font-size:21px;line-height:1}nav button.on{color:var(--accent)}
-nav .dot{position:absolute;top:6px;left:calc(50% + 8px);min-width:17px;height:17px;border-radius:9px;background:var(--bad);color:#fff;font-size:11px;line-height:17px;padding:0 4px}
+nav .dot{position:absolute;top:5px;left:calc(50% + 6px);min-width:17px;height:17px;border-radius:9px;background:var(--bad);color:#fff;font-size:11px;line-height:17px;padding:0 4px}
 #toast{position:fixed;left:50%;bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 16px);transform:translateX(-50%) translateY(20px);background:#111d;color:#fff;padding:10px 16px;border-radius:12px;opacity:0;transition:.25s;pointer-events:none;z-index:9;max-width:90%;text-align:center;font-size:14px}
 #toast.on{opacity:1;transform:translateX(-50%)}
 .skel{height:84px;border-radius:16px;background:linear-gradient(90deg,var(--card),var(--line),var(--card));background-size:200% 100%;animation:sk 1.2s infinite;margin-bottom:10px}
 @keyframes sk{to{background-position:-200% 0}}
 .center{text-align:center;padding:36px 8px}
+input[type=text]{width:100%;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);color:var(--fg);padding:11px 12px;font-size:16px;font-family:inherit}
+input[type=text]:focus,.card textarea:focus{outline:none;border-color:var(--accent)}
+.card textarea.plain{font-size:16px;min-height:80px;background:var(--bg)}
+.opt{display:flex;gap:10px;align-items:center;text-align:start;width:100%;border:1.5px solid var(--line);background:var(--card);color:var(--fg);border-radius:14px;padding:13px 14px;font:inherit;font-size:18px;cursor:pointer}
+.opt b{width:26px;height:26px;border-radius:50%;background:var(--line);display:flex;align-items:center;justify-content:center;font-size:13px;flex:none}
+.opt.right{border-color:var(--good);background:rgba(31,138,91,.14)}.opt.wrong{border-color:var(--bad);background:rgba(192,57,43,.14)}
+.xbtn{border:0;background:none;color:var(--bad);font-size:18px;padding:4px 8px}
 </style>
 </head>
 <body>
@@ -79,6 +86,7 @@ nav .dot{position:absolute;top:6px;left:calc(50% + 8px);min-width:17px;height:17
 <nav id="tabs">
   <button data-t="home"><i>🏠</i>Bosh</button>
   <button data-t="review"><i>🔁</i>Takror<span class="dot" id="dueDot" hidden></span></button>
+  <button data-t="test"><i>🧪</i>Test</button>
   <button data-t="write"><i>✍️</i>Yozish</button>
   <button data-t="vocab"><i>🔤</i>Lug'at</button>
   <button data-t="more"><i>☰</i>Yana</button>
@@ -105,7 +113,7 @@ const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(
 const num=n=>String(n).replace(/\B(?=(\d{3})+(?!\d))/g,' ');
 
 /* ---------- navigatsiya ---------- */
-const TABS=['home','review','write','vocab','more'];
+const TABS=['home','review','test','write','vocab','more'];
 let cur='home',stack=[],seq=0;
 function go(name,push){if(push)stack.push(cur);else stack=[];cur=name;render()}
 function back(){cur=stack.pop()||'home';render()}
@@ -274,25 +282,82 @@ AFTER.premium=()=>view.querySelectorAll('[data-buy]').forEach(b=>b.onclick=async
     tg.openInvoice(r.url,st=>{b.disabled=false;if(st==='paid'){notif('success');toast('✅ To\'lov qabul qilindi');setTimeout(render,1500)}else if(st==='failed')toast('To\'lov amalga oshmadi')})}
   catch(e){toast('Xatolik, qayta urinib ko\'ring');b.disabled=false}});
 
+/* ---------- grammatika testlari ---------- */
+VIEWS.test=async()=>{
+  const d=await api('/api/test/topics');
+  return `<h2>🧪 Grammatika testi</h2><p class="muted" style="margin-top:-4px">Mavzuni tanlang: 5 ta savol. Xato javoblar xatolar daftariga tushadi va takrorlashga chiqadi.</p>
+  <div class="col">${d.topics.map(t=>`<button class="opt" data-tp="${E(t.key)}">${E(t.title)}</button>`).join('')}</div>`;
+};
+AFTER.test=()=>view.querySelectorAll('[data-tp]').forEach(b=>b.onclick=()=>startTest(b.dataset.tp));
+async function startTest(topic){
+  hap();view.innerHTML='<div class="center"><div class="big">⏳</div><p class="muted">Savollar tayyorlanmoqda…<br>10–20 soniya ketishi mumkin</p></div>';
+  let d;try{d=await api('/api/test/start',{topic})}catch(e){return toast('Xatolik, qayta urinib ko\'ring'),render()}
+  if(d.error){toast(d.error);return render()}
+  let i=0,ok=0,added=0,busy=false;
+  const q=()=>{const x=d.questions[i];busy=false;
+    view.innerHTML=`<div class="row sp"><h2 style="margin:0">${E(d.title)}</h2><span class="muted">${i+1}/${d.questions.length}</span></div><div class="prog" style="margin-top:10px"><i style="width:${i/d.questions.length*100}%"></i></div>
+    <p class="muted" style="margin:0 0 8px">${E(x.instruction)}</p><div class="card"><div class="ar" dir="rtl" style="font-size:26px;text-align:center">${E(x.sentence)}</div></div>
+    <div class="col" style="margin-top:12px" id="opts">${x.options.map((o,j)=>`<button class="opt" data-j="${j}"><b>${'ABCD'[j]}</b><span class="ar" dir="rtl" style="flex:1">${E(o)}</span></button>`).join('')}</div><div id="fb"></div>`;
+    view.querySelectorAll('.opt').forEach(b=>b.onclick=()=>pick(+b.dataset.j))};
+  const pick=async j=>{if(busy)return;busy=true;hap();
+    let r;try{r=await api('/api/test/answer',{sid:d.sid,i,j})}catch(e){busy=false;return toast('Xatolik, qayta urinib ko\'ring')}
+    if(r.error){toast(r.error);return render()}
+    const bs=view.querySelectorAll('.opt');bs[r.answer].classList.add('right');if(!r.ok)bs[j].classList.add('wrong');
+    if(r.ok){ok++;notif('success')}else{notif('error')}if(r.added)added++;
+    document.getElementById('fb').innerHTML=`<div class="card" style="margin-top:12px"><b class="${r.ok?'ok':'no'}">${r.ok?'✅ To\'g\'ri!':'❌ Noto\'g\'ri'}</b>
+      ${r.ok?'':`<div class="ar ok" style="font-size:22px">${E(r.right)}</div>`}<div style="margin-top:6px">📖 <b>${E(r.rule)}</b></div><small class="muted">${E(r.explanation)}</small></div>
+      <button class="btn" style="margin-top:12px" id="nx">${i+1<d.questions.length?'Keyingisi':'Natijani ko\'rish'}</button>`;
+    document.getElementById('nx').onclick=()=>{i++;i<d.questions.length?q():fin()};
+    document.getElementById('nx').scrollIntoView({behavior:'smooth',block:'nearest'})};
+  const fin=()=>{view.innerHTML=`<div class="center"><div class="big">${ok>=4?'🏆':ok>=2?'👍':'💪'}</div><h2>${ok} / ${d.questions.length}</h2>
+    <p class="muted">${added?`📚 ${added} ta xato daftarga qo'shildi, 1 kundan keyin takrorlashga chiqadi.`:'Hammasi to\'g\'ri!'}</p>
+    <div class="col"><button class="btn" id="again">Yana shu mavzu</button><button class="btn ghost" onclick="go('test')">Boshqa mavzu</button></div></div>`;
+    document.getElementById('again').onclick=()=>startTest(topic)};
+  q();
+}
+
 /* ---------- sinflar ---------- */
 VIEWS.classes=async()=>{
   const d=await api('/api/classes');let h='<h2>👩‍🏫 Sinflar</h2>';
-  if(d.teaching){
-    h+='<h3>Men o\'qituvchiman</h3>';
-    if(d.locked)h+=`<div class="card center"><div class="big">🔒</div><p><b>O'qituvchi tarifi kerak</b><br><span class="muted">Natijalar va vazifalar tarifdan keyin ochiladi. Sinflaringiz saqlanadi.</span></p><button class="btn sm" onclick="go('premium',1)">Tariflar</button></div>`;
-    else h+=d.teaching.map(c=>`<div class="card" style="margin-bottom:10px"><div class="row sp"><b>${E(c.name)}</b><span class="pill">${c.members.length} o'quvchi · ${c.assignments} vazifa</span></div>
+  h+='<h3>Men o\'qituvchiman</h3>';
+  if(d.locked)h+=`<div class="card center"><div class="big">🔒</div><p><b>O'qituvchi tarifi kerak</b><br><span class="muted">Natijalar va vazifalar tarifdan keyin ochiladi. Sinflaringiz saqlanadi.</span></p><button class="btn sm" onclick="go('premium',1)">Tariflar</button></div>`;
+  else if(d.teaching)h+=d.teaching.map(c=>`<div class="card" style="margin-bottom:12px"><div class="row sp"><b>${E(c.name)}</b><span class="pill">${c.members.length} o'quvchi</span></div>
       ${c.members.length?`<table style="width:100%;margin-top:8px;border-collapse:collapse;font-size:14px"><tr class="muted"><td>O'quvchi</td><td align="right">Mashq</td><td align="right">Ball</td></tr>
-      ${c.members.map(m=>`<tr><td style="padding:5px 0">${E(m.name)}</td><td align="right">${m.n}</td><td align="right"><b>${m.avg??'–'}</b></td></tr>`).join('')}</table>`:'<p class="muted" style="margin:8px 0 0">Hali o\'quvchi yo\'q.</p>'}
-      <button class="btn ghost sm" style="margin-top:10px" data-link="${E(c.link)}">📨 Taklif havolasini ulashish</button></div>`).join('');
-  }
+      ${c.members.map(m=>`<tr><td style="padding:5px 0">${E(m.name)}</td><td align="right">${m.n}</td><td align="right"><b>${m.avg??'–'}</b></td></tr>`).join('')}</table>`:'<p class="muted" style="margin:8px 0 0">Hali o\'quvchi yo\'q. Havolani ulashing.</p>'}
+      <button class="btn ghost sm" style="margin-top:10px" data-link="${E(c.link)}">📨 Taklif havolasini ulashish</button>
+      <h3 style="margin-top:16px">Vazifalar</h3>
+      ${c.asg.map(a=>`<div class="item" style="cursor:default"><div class="grow"><div class="ellip">${E(a.prompt)}</div><small class="muted">Topshirdi: ${a.done}/${c.members.length}</small></div><button class="xbtn" data-del="${a.id}" aria-label="O'chirish">🗑</button></div>`).join('')||'<p class="muted" style="margin:0 0 6px">Hali vazifa berilmagan.</p>'}
+      <textarea class="plain" id="as${c.id}" maxlength="500" placeholder="Yangi vazifa matni (arabcha yoki o'zbekcha)…" style="margin-top:8px"></textarea>
+      <button class="btn sm" style="margin-top:8px;width:100%" data-asg="${c.id}">📝 Vazifa berish va o'quvchilarga yuborish</button></div>`).join('');
+  h+=`<div class="card" style="margin-bottom:12px"><b>➕ Yangi sinf</b><div class="row" style="margin-top:8px"><input type="text" id="cname" maxlength="60" placeholder="Masalan: Arab tili A1 guruhi"><button class="btn sm" id="cnew">Yaratish</button></div></div>`;
   if(d.joined.length){h+='<h3>Men o\'quvchiman</h3>'+d.joined.map(c=>`<div class="card" style="margin-bottom:10px"><b>${E(c.name)}</b>
     ${c.assignments.length?c.assignments.map(a=>`<div class="item" style="cursor:default"><div class="ic">${a.done?'✅':'📝'}</div><div class="grow"><div class="ellip">${E(a.prompt)}</div></div></div>`).join('')+'<button class="btn sm" style="margin-top:10px" onclick="tg.close()">🎙 Botda javob berish (/vazifalar)</button>':'<p class="muted" style="margin:6px 0 0">Hozircha vazifa yo\'q.</p>'}</div>`).join('')}
-  if(!d.teaching&&!d.joined.length)h+=`<div class="card center"><div class="big">🏫</div><p><b>Siz hali sinfda emassiz</b><br><span class="muted">O'qituvchi bergan havola orqali qo'shiling yoki botda /sinf_yarat bilan o'z sinfingizni oching.</span></p></div>`;
+  h+=`<h3>Sinfga qo'shilish</h3><div class="card"><div class="row"><input type="text" id="jcode" maxlength="12" placeholder="Sinf kodi" autocapitalize="characters"><button class="btn sm ghost" id="join">Qo'shilish</button></div></div>`;
   return h;
 };
-AFTER.classes=()=>view.querySelectorAll('[data-link]').forEach(b=>b.onclick=()=>{
-  const url='https://t.me/share/url?url='+encodeURIComponent(b.dataset.link)+'&text='+encodeURIComponent('Arab tili sinfiga qo\'shiling');
-  try{tg.openTelegramLink(url)}catch(e){navigator.clipboard&&navigator.clipboard.writeText(b.dataset.link);toast('Havola nusxalandi')}});
+async function teacherCall(path,body,okMsg){
+  try{const r=await api(path,body);
+    if(r.error==='paywall'){toast('Avval o\'qituvchi tarifini yoqing');go('premium',1);return null}
+    if(r.error){toast(r.error);return null}
+    if(r.note)toast(r.note);else if(okMsg)toast(okMsg);notif('success');return r}
+  catch(e){toast('Xatolik, qayta urinib ko\'ring');return null}}
+AFTER.classes=()=>{
+  view.querySelectorAll('[data-link]').forEach(b=>b.onclick=()=>{
+    const url='https://t.me/share/url?url='+encodeURIComponent(b.dataset.link)+'&text='+encodeURIComponent('Arab tili sinfiga qo\'shiling');
+    try{tg.openTelegramLink(url)}catch(e){navigator.clipboard&&navigator.clipboard.writeText(b.dataset.link);toast('Havola nusxalandi')}});
+  const cn=document.getElementById('cnew');
+  cn.onclick=async()=>{const name=document.getElementById('cname').value.trim();if(name.length<2)return toast('Sinf nomini yozing');
+    cn.disabled=true;const r=await teacherCall('/api/class/new',{name},'✅ Sinf yaratildi');cn.disabled=false;if(r)render()};
+  view.querySelectorAll('[data-asg]').forEach(b=>b.onclick=async()=>{
+    const prompt=document.getElementById('as'+b.dataset.asg).value.trim();if(prompt.length<3)return toast('Vazifa matnini yozing');
+    b.disabled=true;const r=await teacherCall('/api/assign',{class_id:+b.dataset.asg,prompt});b.disabled=false;
+    if(r){toast(`✅ Vazifa ${r.members} o'quvchiga yuborilmoqda`);render()}});
+  view.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('Vazifa o\'chirilsinmi?'))return;
+    const r=await teacherCall('/api/assign/delete',{id:+b.dataset.del});if(r)render()});
+  document.getElementById('join').onclick=async()=>{const code=document.getElementById('jcode').value.trim();if(!code)return toast('Kodni yozing');
+    const r=await teacherCall('/api/class/join',{code},'');if(r){toast('✅ «'+r.name+'» sinfiga qo\'shildingiz');render()}};
+};
 
 render();
 </script>

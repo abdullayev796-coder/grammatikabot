@@ -136,6 +136,19 @@ async def send_voice_or_file(m: Message, wav: bytes, name: str, cache_key: str):
 
 
 # ---------- start, yordam ----------
+async def set_app_button(chat_id):
+    """Chap pastdagi "3 chiziq" (buyruqlar) o'rniga Mini App ochuvchi "📱 Ilova" tugmasi.
+    chat_id=None: hamma uchun standart; aks holda faqat shu foydalanuvchi uchun."""
+    if not WEBAPP_URL:
+        return
+    try:
+        from aiogram.types import MenuButtonWebApp
+        await bot.set_chat_menu_button(chat_id=chat_id, menu_button=MenuButtonWebApp(
+            text="📱 Ilova", web_app=WebAppInfo(url=WEBAPP_URL + "/app")))
+    except Exception:
+        logging.exception("menyu tugmasini o'rnatib bo'lmadi")
+
+
 @dp.message(CommandStart())
 async def start(m: Message, command: CommandObject, is_new: bool = False):
     arg, uid, note = command.args or "", m.from_user.id, ""
@@ -156,6 +169,8 @@ async def start(m: Message, command: CommandObject, is_new: bool = False):
                 pass
     elif arg.startswith("join_"):
         await join_class(m, arg[5:])
+    if is_private(m):
+        await set_app_button(m.chat.id)  # shu foydalanuvchi uchun ham aniq o'rnatamiz
     await m.answer("Assalomu alaykum! 👋\n\n" + HELP + note, reply_markup=menu_kb(is_private(m)))
 
 
@@ -899,12 +914,11 @@ async def main():
         BotCommand(command="paysupport", description="To'lov bo'yicha yordam"),
         BotCommand(command="yordam", description="Yordam"),
     ])
-    if WEBAPP_URL:  # chat pastidagi doimiy "Ilova" tugmasi
-        try:
-            from aiogram.types import MenuButtonWebApp
-            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="📱 Ilova", web_app=WebAppInfo(url=WEBAPP_URL + "/app")))
-        except Exception:
-            logging.exception("menyu tugmasini o'rnatib bo'lmadi")
+    if WEBAPP_URL:  # chat pastidagi doimiy "Ilova" tugmasi (3 chiziq o'rniga)
+        await set_app_button(None)
+        logging.info("Ilova menyu tugmasi o'rnatildi: %s/app", WEBAPP_URL)
+    else:
+        logging.warning("WEBAPP_URL berilmagan: Ilova menyu tugmasi o'rnatilmadi")
     dp.include_router(extra.router)
     dp.include_router(pay.router)
     runner = await start_web(db, TOKEN, ADMIN_KEY, PORT)

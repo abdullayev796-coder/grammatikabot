@@ -43,22 +43,33 @@ def is_private(m: Message) -> bool:
     return m.chat.type == "private"
 
 
-# Pastki doimiy menyu: tugma matni -> amal kaliti (bot.py'dagi MENU_ACTIONS bilan bog'langan)
-MENU_ROWS = [["🎯 Mashq (ovoz)", "⏱ Monolog"],
-             ["🧪 Grammatika testi", "🔁 Takrorlash"],
-             ["📚 Xatolarim", "📖 Qoidalar"],
-             ["🔤 Lug'at", "📅 Haftalik reja"],
-             ["📊 Statistika", "👥 Taklif"],
-             ["👩‍🏫 Sinflar", "⭐ Tarif"],
-             ["📱 Ilovani ochish"]]
-MENU_TEXTS = {t for r in MENU_ROWS for t in r}
+# Pastki doimiy menyu: asosiy menyu va bo'limlar (har bo'limda "Asosiy menyu" tugmasi)
+BACK = "⬅️ Asosiy menyu"
+MENUS = {
+    "main": [["🎤 Gapirish", "✍️ Yozish"],
+             ["🧪 Grammatika", "🔤 Lug'at"],
+             ["📱 Ilovani ochish"],
+             ["📈 Statistikam", "🔁 Takrorlash"],
+             ["📅 Haftalik reja", "👥 Taklif"],
+             ["👩‍🏫 Sinflar", "⭐ Tarif"]],
+    "speak": [["🎯 Mashq (ovoz)", "⏱ Monolog"], ["📝 Vazifalarim"], [BACK]],
+    "write": [["✍️ Matn tekshirish", "📖 Qoidalar"], [BACK]],
+    "gram": [["🧪 Mavzuli test", "📚 Xatolarim"], ["📖 Qoidalar kutubxonasi", "📤 Eksport"], [BACK]],
+    "vocab": [["🔤 Lug'at kartochkalari", "🌅 Kunning so'zi"], [BACK]],
+}
+# bo'lim tugmasi -> (menyu kaliti, bo'lim xabari)
+SECTIONS = {"🎤 Gapirish": ("speak", "🎤 Gapirish bo'limi. Mashq turini tanlang:"),
+            "✍️ Yozish": ("write", "✍️ Yozish bo'limi. Arabcha matn yuboring yoki tanlang:"),
+            "🧪 Grammatika": ("gram", "🧪 Grammatika bo'limi. Tanlang:"),
+            "🔤 Lug'at": ("vocab", "🔤 Lug'at bo'limi. Tanlang:")}
+MENU_TEXTS = {t for rows in MENUS.values() for r in rows for t in r}
 
 
-def menu_kb(private=True):
+def menu_kb(private=True, which="main"):
     """Shaxsiy chatda pastki doimiy tugmalar; guruhda hech narsa."""
     if not private:
         return None
-    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=t) for t in r] for r in MENU_ROWS],
+    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=t) for t in r] for r in MENUS[which]],
                                resize_keyboard=True, is_persistent=True, input_field_placeholder="Bo'limni tanlang")
 
 

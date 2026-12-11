@@ -258,13 +258,21 @@ AFTER.mistakes=()=>view.querySelectorAll('[data-ty]').forEach(b=>b.onclick=()=>{
 /* ---------- reja ---------- */
 VIEWS.plan=async()=>{
   const d=(await api('/api/plan')).plan;
-  if(!d)return `<h2>📅 Haftalik reja</h2><div class="card center"><div class="big">🗓</div><p><b>Hali reja yo'q</b><br><span class="muted">Har yakshanba xatolaringizga qarab reja tuziladi. Hoziroq tuzish uchun botda /reja yozing.</span></p><button class="btn sm" onclick="tg.close()">Botga o'tish</button></div>`;
+  const mk=`<button class="btn ${d?'ghost':''}" style="margin-top:12px" id="newplan">🔄 ${d?'Yangi reja tuzish':'Reja tuzish'}</button>
+    <p class="muted"><small>Reja oxirgi xatolaringizga qarab tuziladi (kamida 3 ta xato kerak). Har yakshanba ham avtomatik tuziladi.</small></p>`;
+  if(!d)return `<h2>📅 Haftalik reja</h2><div class="card center"><div class="big">🗓</div><p><b>Hali reja yo'q</b><br><span class="muted">Xatolaringizga qarab 7 kunlik shaxsiy reja tuzaman.</span></p></div>${mk}`;
   return `<h2>📅 ${E(d.title)}</h2>${d.starts_in?`<p class="muted">Reja ${d.starts_in} kundan keyin boshlanadi.</p>`:''}
   <h3>Bu haftaning yo'nalishlari</h3><div class="card">${d.focus.map((f,i)=>`<div style="margin:6px 0"><b>${i+1}. ${E(f.title)}</b><br><small class="muted">${E(f.why)}</small></div>`).join('')}</div>
   <h3>Kunlar</h3><div class="card">${d.days.map(x=>`<details ${x.today?'open':''}><summary><span style="width:26px">${x.past?'✅':x.today?'👉':'▫️'}</span><div style="flex:1"><b>${x.day}-kun · ${E(x.title)}</b><br><small class="muted">${E(x.date)}${x.topic_title?' · '+E(x.topic_title):''}</small></div></summary>
-    <div style="white-space:pre-wrap;margin-top:8px">${E(x.lesson)}</div></details>`).join('')}</div>
-  <button class="btn" style="margin-top:12px" onclick="tg.close()">🧪 Botda mashq qilish</button>`;
+    <div style="white-space:pre-wrap;margin-top:8px">${E(x.lesson)}</div>${x.prompt?`<div class="card" style="margin-top:8px;background:var(--bg)">📝 <b>Vazifa:</b> ${E(x.prompt)}</div>`:''}</details>`).join('')}</div>
+  <button class="btn" style="margin-top:12px" onclick="tg.close()">🧪 Botda mashq qilish</button>${mk}`;
 };
+AFTER.plan=()=>{const b=document.getElementById('newplan');if(!b)return;
+  b.onclick=async()=>{if(b.dataset.d)return;b.dataset.d=1;b.disabled=true;b.textContent='⏳ Reja tuzilmoqda… (10–20 soniya)';
+    try{const r=await api('/api/plan/new',{});
+      if(r.error){toast(r.error);b.disabled=false;b.dataset.d='';b.textContent='🔄 Reja tuzish';return}
+      notif('success');toast('✅ Yangi reja tayyor');render()}
+    catch(e){toast('Xatolik, qayta urinib ko\'ring');b.disabled=false;b.dataset.d='';b.textContent='🔄 Reja tuzish'}}};
 
 /* ---------- tarif ---------- */
 VIEWS.premium=async()=>{
@@ -328,7 +336,13 @@ VIEWS.classes=async()=>{
       <h3 style="margin-top:16px">Vazifalar</h3>
       ${c.asg.map(a=>`<div class="item" style="cursor:default"><div class="grow"><div class="ellip">${E(a.prompt)}</div><small class="muted">Topshirdi: ${a.done}/${c.members.length}</small></div><button class="xbtn" data-del="${a.id}" aria-label="O'chirish">🗑</button></div>`).join('')||'<p class="muted" style="margin:0 0 6px">Hali vazifa berilmagan.</p>'}
       <textarea class="plain" id="as${c.id}" maxlength="500" placeholder="Yangi vazifa matni (arabcha yoki o'zbekcha)…" style="margin-top:8px"></textarea>
-      <button class="btn sm" style="margin-top:8px;width:100%" data-asg="${c.id}">📝 Vazifa berish va o'quvchilarga yuborish</button></div>`).join('');
+      <button class="btn sm" style="margin-top:8px;width:100%" data-asg="${c.id}">📝 Vazifa berish va o'quvchilarga yuborish</button>
+      <h3 style="margin-top:16px">7 kunlik reja</h3>
+      ${c.plan?`<div class="row sp"><div class="grow" style="min-width:0"><div class="ellip"><b>${E(c.plan.title)}</b></div><small class="muted">${c.plan.active?'✅ Faol · boshlanishi '+E(c.plan.start):'⏳ Tasdiqlanmagan loyiha'}</small></div>
+        ${c.plan.active?'':`<div class="row"><button class="btn sm good" data-cpk="${c.plan.id}">Boshlash</button><button class="xbtn" data-cpx="${c.plan.id}" aria-label="Bekor qilish">🗑</button></div>`}</div>`:'<p class="muted" style="margin:0 0 6px">Hali reja yo\'q.</p>'}
+      <textarea class="plain" id="pl${c.id}" maxlength="300" placeholder="Reja mavzusi: masalan, Kaana va uning opalari, boshlang'ich daraja" style="margin-top:8px"></textarea>
+      <button class="btn ghost sm" style="margin-top:8px;width:100%" data-pln="${c.id}">📅 AI bilan reja tuzish</button>
+      <div id="pv${c.id}"></div></div>`).join('');
   h+=`<div class="card" style="margin-bottom:12px"><b>➕ Yangi sinf</b><div class="row" style="margin-top:8px"><input type="text" id="cname" maxlength="60" placeholder="Masalan: Arab tili A1 guruhi"><button class="btn sm" id="cnew">Yaratish</button></div></div>`;
   if(d.joined.length){h+='<h3>Men o\'quvchiman</h3>'+d.joined.map(c=>`<div class="card" style="margin-bottom:10px"><b>${E(c.name)}</b>
     ${c.assignments.length?c.assignments.map(a=>`<div class="item" style="cursor:default"><div class="ic">${a.done?'✅':'📝'}</div><div class="grow"><div class="ellip">${E(a.prompt)}</div></div></div>`).join('')+'<button class="btn sm" style="margin-top:10px" onclick="tg.close()">🎙 Botda javob berish (/vazifalar)</button>':'<p class="muted" style="margin:6px 0 0">Hozircha vazifa yo\'q.</p>'}</div>`).join('')}
@@ -341,6 +355,7 @@ async function teacherCall(path,body,okMsg){
     if(r.error){toast(r.error);return null}
     if(r.note)toast(r.note);else if(okMsg)toast(okMsg);notif('success');return r}
   catch(e){toast('Xatolik, qayta urinib ko\'ring');return null}}
+async function planConfirm(plan_id,ok){const r=await teacherCall('/api/class/plan/confirm',{plan_id,ok},ok?'✅ Reja tasdiqlandi, o\'quvchilarga xabar yuborilmoqda':'Reja bekor qilindi');if(r)render()}
 AFTER.classes=()=>{
   view.querySelectorAll('[data-link]').forEach(b=>b.onclick=()=>{
     const url='https://t.me/share/url?url='+encodeURIComponent(b.dataset.link)+'&text='+encodeURIComponent('Arab tili sinfiga qo\'shiling');
@@ -355,6 +370,19 @@ AFTER.classes=()=>{
   view.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
     if(!confirm('Vazifa o\'chirilsinmi?'))return;
     const r=await teacherCall('/api/assign/delete',{id:+b.dataset.del});if(r)render()});
+  view.querySelectorAll('[data-pln]').forEach(b=>b.onclick=async()=>{
+    const id=b.dataset.pln,goal=document.getElementById('pl'+id).value.trim(),box=document.getElementById('pv'+id);
+    if(goal.length<3)return toast('Reja mavzusini yozing');
+    b.disabled=true;const t0=b.textContent;b.textContent='⏳ Reja tuzilmoqda… (10–20 soniya)';
+    const r=await teacherCall('/api/class/plan',{class_id:+id,goal});b.disabled=false;b.textContent=t0;if(!r)return;
+    const p=r.plan;
+    box.innerHTML=`<div class="card" style="margin-top:10px;background:var(--bg)"><b>${E(p.title)}</b><br><small class="muted">Boshlanishi: ${E(p.start)}</small>
+      ${p.days.map(x=>`<div style="margin:6px 0">${x.day}-kun · ${E(x.title)} <small class="muted">${E(x.date)}</small></div>`).join('')}
+      <div class="row" style="margin-top:10px"><button class="btn good" data-ok="${p.id}">✅ Boshlash</button><button class="btn bad" data-no="${p.id}">Bekor qilish</button></div>
+      <small class="muted">Tasdiqlasangiz, o'quvchilarga xabar boradi va har kuni 09:00 da dars keladi.</small></div>`;
+    box.querySelector('[data-ok]').onclick=()=>planConfirm(p.id,true);box.querySelector('[data-no]').onclick=()=>planConfirm(p.id,false)});
+  view.querySelectorAll('[data-cpk]').forEach(b=>b.onclick=()=>planConfirm(+b.dataset.cpk,true));
+  view.querySelectorAll('[data-cpx]').forEach(b=>b.onclick=()=>planConfirm(+b.dataset.cpx,false));
   document.getElementById('join').onclick=async()=>{const code=document.getElementById('jcode').value.trim();if(!code)return toast('Kodni yozing');
     const r=await teacherCall('/api/class/join',{code},'');if(r){toast('✅ «'+r.name+'» sinfiga qo\'shildingiz');render()}};
 };

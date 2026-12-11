@@ -7,7 +7,7 @@ import random
 import re
 import secrets
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from aiogram.types import LabeledPrice
 
@@ -150,7 +150,7 @@ async def plan(user, q, body):
     if not p:
         return {"plan": None}
     start, today = date.fromisoformat(p["start"]), datetime.now(TZ).date()
-    days = await db.all("SELECT day,title,lesson,topic FROM plan_days WHERE plan_id=? ORDER BY day", p["id"])
+    days = await db.all("SELECT day,title,lesson,topic,prompt FROM plan_days WHERE plan_id=? ORDER BY day", p["id"])
     out = []
     for d in days:
         dt = date.fromordinal(start.toordinal() + d["day"] - 1)
@@ -210,7 +210,10 @@ async def classes(user, q, body):
                     done = (await db.one("SELECT COUNT(DISTINCT user_id) n FROM attempts WHERE assignment_id=?", a["id"]))["n"]
                     alist.append({"id": a["id"], "prompt": a["prompt"], "done": done})
                 asg = (await db.one("SELECT COUNT(*) n FROM assignments WHERE class_id=?", c["id"]))["n"]
+                cp = await db.one("SELECT id,title,active,start FROM plans WHERE kind='class' AND owner_id=? "
+                                  "ORDER BY id DESC LIMIT 1", c["id"])
                 res.append({"id": c["id"], "name": c["name"], "code": c["code"], "assignments": asg, "asg": alist,
+                            "plan": dict(cp) if cp else None,
                             "link": f"https://t.me/{out['bot']}?start=join_{c['code']}",
                             "members": [{"name": m["name"], "n": m["n"], "avg": int(m["avg"]) if m["avg"] is not None else None,
                                          "last": datetime.fromtimestamp(m["last"], TZ).strftime("%d.%m") if m["last"] else None}
@@ -293,6 +296,84 @@ async def assign_delete(user, q, body):
     return {"ok": True}
 
 
+# ---------------- reja tuzish ----------------
+def _plan_view(p, days):
+    start = date.fromisoformat(p["start"])
+    return {"id": p["id"], "title": p["title"], "start": start.strftime("%d.%m"),
+            "focus": json.loads(p["focus"] or "[]"),
+            "days": [{"day": d["day"], "title": d["title"],
+                      "date": date.fromordinal(start.toordinal() + d["day"] - 1).strftime("%d.%m")} for d in days]}
+
+
+async def plan_new(user, q, body):
+    """Shaxsiy haftalik reja: oxirgi xatolarga qarab (kamida 3 ta xato kerak)."""
+    uid = user["id"]
+    ctx = await extra.mistakes_context(uid)
+    if not ctx:
+        return {"error": "Reja tuzish uchun kamida 3 ta xato kerak. Matn yozib tekshiring yoki grammatika testidan o'ting."}
+    try:
+        async with gate:
+            plan_ = await ai.make_plan(ctx, extra.TOPIC_TITLES)
+    except Exception:
+        logging.exception("miniapp reja xatosi")
+        return {"error": "Rejani tuzib bo'lmadi, birozdan keyin qayta urinib ko'ring."}
+    await db.run("UPDATE plans SET active=0 WHERE kind='user' AND owner_id=?", uid)
+    await extra.save_plan("user", uid, plan_, datetime.now(TZ).date(), 1)
+    return {"ok": True}
+
+
+async def class_plan_new(user, q, body):
+    """O'qituvchi: sinf uchun 7 kunlik reja loyihasi (tasdiqlanmaguncha yuborilmaydi)."""
+    uid, goal = user["id"], str(body.get("goal", "")).strip()[:300]
+    c = await db.one("SELECT * FROM classes WHERE id=? AND teacher_id=?", body.get("class_id"), uid)
+    if not c:
+        return {"error": "Bu sinf sizniki emas."}
+    if len(goal) < 3:
+        return {"error": "Reja mavzusini yozing (masalan: Kaana va uning opalari)."}
+    ok, note = await pay.teacher_ok(uid)
+    if not ok:
+        return {"error": "paywall"}
+    try:
+        async with gate:
+            plan_ = await ai.make_plan(f"O'qituvchi mavzusi/maqsadi: {goal}\nSinf: {c['name']}", extra.TOPIC_TITLES)
+    except Exception:
+        logging.exception("miniapp sinf rejasi xatosi")
+        return {"error": "Rejani tuzib bo'lmadi, qayta urinib ko'ring."}
+    pid = await extra.save_plan("class", c["id"], plan_, datetime.now(TZ).date() + timedelta(days=1), 0)
+    p = await db.one("SELECT * FROM plans WHERE id=?", pid)
+    days = await db.all("SELECT day,title FROM plan_days WHERE plan_id=? ORDER BY day", pid)
+    return {"plan": _plan_view(p, days), "note": note}
+
+
+async def _notify_plan(p, cname):
+    for r in await db.all("SELECT user_id FROM members WHERE class_id=?", p["owner_id"]):
+        try:
+            await bot.send_message(r["user_id"], f"📅 «{cname}» sinfi uchun yangi 7 kunlik reja: {p['title']}\n"
+                                                 f"Boshlanishi: {p['start']}. Har kuni 09:00 da dars va mashq keladi.")
+        except Exception:
+            pass
+        await asyncio.sleep(0.05)
+
+
+async def class_plan_confirm(user, q, body):
+    p = await db.one("SELECT p.*, c.name cname FROM plans p JOIN classes c ON c.id=p.owner_id "
+                     "WHERE p.id=? AND p.kind='class' AND c.teacher_id=?", body.get("plan_id"), user["id"])
+    if not p:
+        return {"error": "Reja topilmadi."}
+    if not body.get("ok"):
+        await db.run("DELETE FROM plan_days WHERE plan_id=?", p["id"])
+        await db.run("DELETE FROM plans WHERE id=?", p["id"])
+        return {"ok": True, "cancelled": True}
+    if not await pay.has_sub(user["id"]):
+        return {"error": "paywall"}
+    await db.run("UPDATE plans SET active=0 WHERE kind='class' AND owner_id=?", p["owner_id"])
+    await db.run("UPDATE plans SET active=1 WHERE id=?", p["id"])
+    t = asyncio.create_task(_notify_plan(p, p["cname"]))
+    _bg.add(t)
+    t.add_done_callback(_bg.discard)
+    return {"ok": True}
+
+
 # ---------------- grammatika testlari ----------------
 _tests: dict = {}  # uid -> {sid, topic, qs}
 
@@ -349,6 +430,8 @@ ROUTES = {
     ("POST", "/api/check"): check, ("GET", "/api/plan"): plan, ("GET", "/api/premium"): premium,
     ("POST", "/api/invoice"): invoice, ("GET", "/api/classes"): classes,
     ("POST", "/api/class/new"): class_new, ("POST", "/api/class/join"): class_join,
+    ("POST", "/api/plan/new"): plan_new, ("POST", "/api/class/plan"): class_plan_new,
+    ("POST", "/api/class/plan/confirm"): class_plan_confirm,
     ("POST", "/api/assign"): assign_new, ("POST", "/api/assign/delete"): assign_delete,
     ("GET", "/api/test/topics"): test_topics, ("POST", "/api/test/start"): test_start,
     ("POST", "/api/test/answer"): test_answer,

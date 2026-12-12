@@ -1,6 +1,7 @@
 """Telegram Mini App uchun JSON API. Har bir funksiya: (user, query, body) -> dict.
 Foydalanuvchi web.py'da initData imzosi bilan tekshirilgandan keyin keladi."""
 import asyncio
+import base64
 import json
 import logging
 import random
@@ -15,7 +16,9 @@ import ai
 import content as C
 import extra
 import pay
-from core import FREE_DAILY, bot, db, gate
+import learn
+from core import FREE_DAILY, bot, db, gate, reward
+from card import make_card
 from db import TZ
 
 AR = re.compile(r"[؀-ۿ]")
@@ -36,6 +39,7 @@ async def home(user, q, body):
     recent = await db.all("SELECT id, overall, corrected, ts, kind FROM attempts WHERE user_id=? "
                           "ORDER BY id DESC LIMIT 6", uid)
     teacher = await db.one("SELECT 1 x FROM classes WHERE teacher_id=? LIMIT 1", uid)
+    have = {r["code"] for r in await db.all("SELECT code FROM badges WHERE user_id=?", uid)}
     return {
         "name": user.get("first_name", ""), "total": s["total"], "avg": s["avg"],
         "level": C.level_of(s["avg"]) if s["avg"] is not None else None, "streak": s["streak"],
@@ -46,7 +50,10 @@ async def home(user, q, body):
         "mistakes": s["mistakes"], "mastered": s["mastered"], "due": {"mistakes": mc, "words": wc},
         "recent": [{"id": r["id"], "overall": r["overall"], "text": (r["corrected"] or "")[:120], "kind": r["kind"],
                     "date": datetime.fromtimestamp(r["ts"], TZ).strftime("%d.%m")} for r in recent],
-        "is_teacher": bool(teacher),
+        "is_teacher": bool(teacher), "goal": await db.goal_today(uid), "week_xp": await db.week_xp(uid),
+        "goals": C.GOALS, "hard": len(await db.hard_words(uid, 99)),
+        "badges": [{"code": c, "emoji": e, "title": t, "desc": d,
+                    "have": c in have} for c, (e, t, d) in C.BADGES.items()],
     }
 
 
@@ -95,7 +102,8 @@ async def review_answer(user, q, body):
     else:
         return {"error": "bad kind"}
     mc, wc = await db.due_counts(uid)
-    return {"ok": True, "due": {"mistakes": mc, "words": wc}}
+    return {"ok": True, "due": {"mistakes": mc, "words": wc},
+            "reward": await reward(uid, C.XP["review_ok" if ok else "review_bad"])}
 
 
 # ---------------- lug'at ----------------
@@ -107,6 +115,10 @@ async def vocab(user, q, body):
 
 async def vocab_cards(user, q, body):
     theme = q.get("theme", "")
+    if theme == "hard":
+        hw = [h["word_id"] for h in await db.hard_words(user["id"], 15) if h["word_id"] < len(C.WORDS)]
+        return {"title": "🔥 Qiyin so'zlar", "hard": True,
+                "cards": [{"id": i, "ar": C.WORDS[i][1], "uz": C.WORDS[i][2]} for i in hw]}
     if theme not in C.VOCAB:
         return {"error": "bad theme"}
     known = {r["word_id"] for r in await db.all("SELECT word_id FROM vocab WHERE user_id=? AND known=1", user["id"])}
@@ -119,13 +131,21 @@ async def vocab_cards(user, q, body):
 async def check(user, q, body):
     uid = user["id"]
     text = str(body.get("text", "")).strip()[:1500]
+    task = None
+    if body.get("translate") is not None:
+        try:
+            uz, ar = C.TRANS[int(body["translate"])]
+            task = (f"Tarjima vazifasi: «{uz}» gapini arabchaga tarjima qilish. Namunaviy javob: {ar} "
+                    "(boshqa to'g'ri variantlar ham qabul qilinadi)")
+        except (ValueError, TypeError, IndexError):
+            task = None
     if len(AR.findall(text)) < 3:
         return {"error": "Kamida bitta arabcha gap yozing."}
     if not await db.use_check(uid, FREE_DAILY):
         return {"error": "Bugungi bepul tekshiruvlar tugadi. Do'st taklif qilib bonus oling (botda /taklif)."}
     try:
         async with gate:
-            a = await ai.analyze_text(text)
+            a = await ai.analyze_text(text, task)
     except Exception:
         logging.exception("miniapp tekshiruv xatosi")
         return {"error": "Tekshirib bo'lmadi, birozdan keyin qayta urinib ko'ring."}
@@ -136,6 +156,7 @@ async def check(user, q, body):
     aid = await db.add_attempt(uid, uid, "text", None, None, overall, a)
     await db.add_mistakes(uid, aid, a.errors)
     return {"id": aid, "overall": overall, "level": C.level_of(overall),
+            "reward": await reward(uid, C.XP["check"]),
             "scores": [{"name": C.CRIT_UZ[k], "value": getattr(a.scores, k)} for k in C.CRIT
                        if getattr(a.scores, k) is not None],
             "transcript": a.transcript, "corrected": a.corrected, "translation": a.translation, "summary": a.summary,
@@ -420,8 +441,148 @@ async def test_answer(user, q, body):
         await db.add_mistakes(uid, None, [NS(type=extra.KIND_TYPE.get(x["kind"], "nahw"), wrong=wrong, right=right,
                                              rule=x["rule"], explanation=x["explanation"])])
         added = True
+    z["ok"] = z.get("ok", 0) + ok
+    z["n"] = z.get("n", 0) + 1
+    extra_codes = ("perfect_test",) if z["n"] == len(z["qs"]) and z["ok"] == z["n"] else ()
     return {"ok": ok, "answer": x["answer"], "right": right, "rule": x["rule"], "explanation": x["explanation"],
-            "added": added}
+            "added": added, "reward": await reward(uid, C.XP["test_ok" if ok else "test_bad"], extra_codes)}
+
+
+# ---------------- tarjima, diktant, o'qish ----------------
+_dicts, _reads = {}, {}
+
+
+async def translate(user, q, body):
+    i = random.randrange(len(C.TRANS))
+    return {"idx": i, "uz": C.TRANS[i][0]}
+
+
+async def dict_start(user, q, body):
+    uid = user["id"]
+    try:
+        async with gate:
+            d = await ai.make_dictation()
+            wav = await ai.tts(d.sentence)
+    except Exception:
+        logging.exception("miniapp diktant xatosi")
+        return {"error": "Diktantni tayyorlab bo'lmadi, birozdan keyin qayta urinib ko'ring."}
+    mp3 = await asyncio.to_thread(ai.wav_to_mp3, wav)
+    audio = f"data:audio/mpeg;base64,{base64.b64encode(mp3).decode()}" if mp3 else \
+        f"data:audio/wav;base64,{base64.b64encode(wav).decode()}"
+    sid = secrets.token_hex(4)
+    _dicts[uid] = {"sid": sid, "text": d.sentence.strip(), "tr": d.translation}
+    return {"sid": sid, "audio": audio}
+
+
+async def dict_check(user, q, body):
+    uid, z = user["id"], _dicts.get(user["id"])
+    given = str(body.get("text", "")).strip()[:500]
+    if not z or z["sid"] != body.get("sid"):
+        return {"error": "Sessiya tugagan. Yangi diktant oling."}
+    if len(AR.findall(given)) < 2:
+        return {"error": "Arabcha yozing."}
+    allok, diffs, pct = learn.compare(z["text"], given)
+    codes = ("dictation",) if allok else ()
+    if not allok:
+        ms = learn.pair_mistakes(diffs)
+        if ms:
+            await db.add_mistakes(uid, None, ms)
+    _dicts.pop(uid, None)
+    return {"ok": allok, "pct": pct, "text": z["text"], "tr": z["tr"],
+            "diffs": [{"wrong": w, "right": r} for w, r in diffs],
+            "reward": await reward(uid, C.XP["dict_ok"] if allok else C.XP["dict_bad"], codes)}
+
+
+async def dict_give(user, q, body):
+    z = _dicts.pop(user["id"], None)
+    return {"text": z["text"], "tr": z["tr"]} if z else {"error": "Sessiya tugagan."}
+
+
+async def read_start(user, q, body):
+    uid = user["id"]
+    try:
+        async with gate:
+            r = await ai.make_reading()
+    except Exception:
+        logging.exception("miniapp o'qish xatosi")
+        return {"error": "Matnni tayyorlab bo'lmadi, birozdan keyin qayta urinib ko'ring."}
+    sid = secrets.token_hex(4)
+    _reads[uid] = {"sid": sid, "qs": r["questions"], "ok": 0, "n": 0}
+    return {"sid": sid, "title": r["title"], "text": r["text"], "translation": r["translation"],
+            "questions": [{"question": x["question"], "options": x["options"]} for x in r["questions"]]}
+
+
+async def read_answer(user, q, body):
+    uid, z = user["id"], _reads.get(user["id"])
+    try:
+        i, j = int(body.get("i")), int(body.get("j"))
+    except (TypeError, ValueError):
+        return {"error": "bad"}
+    if not z or z["sid"] != body.get("sid") or not 0 <= i < len(z["qs"]):
+        return {"error": "Sessiya tugagan."}
+    x = z["qs"][i]
+    ok = j == x["answer"]
+    z["ok"] += ok
+    z["n"] += 1
+    codes = ("reading",) if z["n"] == len(z["qs"]) and z["ok"] == z["n"] else ()
+    return {"ok": ok, "answer": x["answer"], "explanation": x["explanation"],
+            "reward": await reward(uid, C.XP["read_ok" if ok else "read_bad"], codes)}
+
+
+# ---------------- reyting, maqsad, karta, promokod ----------------
+async def leaderboard(user, q, body):
+    uid = user["id"]
+    cid = None
+    if q.get("class"):
+        try:
+            cid = int(q["class"])
+        except ValueError:
+            return {"error": "bad"}
+        if not await db.one("SELECT 1 x FROM members WHERE class_id=? AND user_id=?", cid, uid):
+            return {"error": "Bu sinf sizniki emas"}
+    lb = await db.leaderboard(uid, cid)
+    cls = await db.all("SELECT c.id, c.name FROM classes c JOIN members m ON m.class_id=c.id WHERE m.user_id=?", uid)
+    return {"top": [{"name": learn.short_name(r["name"]), "xp": int(r["xp"]), "me": r["id"] == uid} for r in lb["top"]],
+            "rank": lb["rank"], "total": lb["total"], "me": lb["me"],
+            "classes": [{"id": c["id"], "name": c["name"]} for c in cls]}
+
+
+async def goal_set(user, q, body):
+    try:
+        g = int(body.get("goal"))
+    except (TypeError, ValueError):
+        return {"error": "bad"}
+    if g not in C.GOALS:
+        return {"error": "bad"}
+    await db.set_goal(user["id"], g)
+    return {"goal": await db.goal_today(user["id"])}
+
+
+async def card_send(user, q, body):
+    uid = user["id"]
+    try:
+        aid = int(body.get("id"))
+    except (TypeError, ValueError):
+        return {"error": "bad"}
+    a = await db.one("SELECT * FROM attempts WHERE id=? AND user_id=?", aid, uid)
+    if not a:
+        return {"error": "Topilmadi"}
+    from aiogram.types import BufferedInputFile
+    png = await asyncio.to_thread(make_card, user.get("first_name", ""), a["overall"], a,
+                                  datetime.fromtimestamp(a["ts"], TZ).strftime("%Y-%m-%d"))
+    await bot.send_photo(uid, BufferedInputFile(png, "natija.png"), caption="Natijangizni ulashing! 🚀")
+    return {"ok": True}
+
+
+async def promo_use(user, q, body):
+    code = str(body.get("code", "")).strip()[:40]
+    if not code:
+        return {"error": "Kodni kiriting"}
+    days, err = await db.promo_redeem(user["id"], code)
+    if err:
+        return {"error": err}
+    exp = await pay.grant_days(user["id"], days)
+    return {"ok": True, "days": days, "until": datetime.fromtimestamp(exp, TZ).strftime("%d.%m.%Y")}
 
 
 ROUTES = {
@@ -435,4 +596,9 @@ ROUTES = {
     ("POST", "/api/assign"): assign_new, ("POST", "/api/assign/delete"): assign_delete,
     ("GET", "/api/test/topics"): test_topics, ("POST", "/api/test/start"): test_start,
     ("POST", "/api/test/answer"): test_answer,
+    ("GET", "/api/translate"): translate, ("POST", "/api/dict/start"): dict_start,
+    ("POST", "/api/dict/check"): dict_check, ("POST", "/api/dict/give"): dict_give,
+    ("POST", "/api/read/start"): read_start, ("POST", "/api/read/answer"): read_answer,
+    ("GET", "/api/leaderboard"): leaderboard, ("POST", "/api/goal"): goal_set,
+    ("POST", "/api/card"): card_send, ("POST", "/api/promo"): promo_use,
 }

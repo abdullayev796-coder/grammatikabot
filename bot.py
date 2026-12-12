@@ -22,10 +22,12 @@ from aiogram.types import (BotCommand, BufferedInputFile, CallbackQuery, InlineK
 import ai
 import content as C
 import extra
+import learn
+import ops
 import pay
 from card import make_card
 from core import (ADMIN_KEY, B, FREE_DAILY, K, PORT, REF_BONUS, TOKEN, WEBAPP_URL, bot, db, dp, gate, is_private,
-                  BACK, MENU_TEXTS, SECTIONS, app_kb, menu_kb, pending, quizzes, timers, tts_cache, waiting)
+                  BACK, MENU_TEXTS, SECTIONS, app_kb, menu_kb, pending, quizzes, reward, say_reward, timers, tts_cache, waiting)
 from db import TZ
 from web import start_web
 
@@ -43,6 +45,13 @@ Guruhga qo'shsangiz, u yerdagi ovozli xabarlarni ham tekshiraman.
 /reja — haftalik shaxsiy reja
 /eksport — PDF (HTML) va Anki kartochkalari
 /lugat, /soz — lug'at kartochkalari, kunning so'zi
+/diktant — eshitib yozish
+/tarjima — o'zbekchadan arabchaga tarjima
+/oqish — matn o'qish va savollar
+/qiyin — ko'p adashgan so'zlar
+/nishonlar, /maqsad — kunlik maqsad va nishonlar
+/reyting — haftalik reyting
+/promo KOD — promokod
 /stats — mezonlar bo'yicha o'sishingiz
 /taklif — do'stni taklif qilish
 /sinfyarat, /sinflarim — o'qituvchilar uchun
@@ -63,6 +72,11 @@ async def resolve_task(key):
         if kind == "p":
             ar, uz, pts = C.CARDS[int(ident)]
             return f"📝 {ar}\n({uz})", f"Monolog mavzusi: {ar} ({uz}). Reja: {'; '.join(pts)}"
+        if kind == "t":
+            uz, ar = C.TRANS[int(ident)]
+            return (f"📝 Arabchaga tarjima qiling:\n«{uz}»",
+                    f"Tarjima vazifasi: «{uz}» gapini arabchaga tarjima qilish. Namunaviy javob: {ar} "
+                    "(boshqa to'g'ri variantlar ham qabul qilinadi)")
         if kind == "a":
             r = await db.one("SELECT prompt FROM assignments WHERE id=?", int(ident))
             if r:
@@ -233,6 +247,7 @@ async def run_check(m: Message, voice=None, text=None):
         pending.pop(uid, None)
     out = render(a, overall, prev["overall"] if prev else None, task[0] if task else None)
     await send_long(m, status, out, result_kb(aid, bool(key), bool(a.errors)))
+    await say_reward(m, await reward(uid, C.XP["check"]))
 
 
 @dp.callback_query(F.data.startswith("fb:"))
@@ -447,6 +462,7 @@ async def on_qa(cb: CallbackQuery):
     await cb.answer()
     verdict = "✅ To'g'ri!" if ok else f"❌ Noto'g'ri. To'g'ri javob: {q['options'][q['answer']]}"
     await cb.message.edit_text(f"{cb.message.text}\n\n{verdict}\n💡 {q['explanation']}")
+    await say_reward(cb.message, await reward(uid, C.XP["review_ok" if ok else "review_bad"]))
     z["i"] += 1
     if z["i"] < len(z["qs"]):
         return await ask_q(cb.message, uid)
@@ -506,6 +522,7 @@ async def on_vk(cb: CallbackQuery):
     await cb.answer()
     _, i, k = cb.data.split(":")
     await db.srs_vocab(cb.from_user.id, int(i), k == "1")
+    await say_reward(cb.message, await reward(cb.from_user.id, C.XP["review_ok" if k == "1" else "review_bad"]))
     await vocab_card(cb.message, cb.from_user.id, C.WORDS[int(i)][0])
 
 
@@ -762,7 +779,10 @@ MENU_ACTIONS = {"🎯 Mashq (ovoz)": do_task, "⏱ Monolog": do_p2, "📝 Vazifa
                 "🔤 Lug'at kartochkalari": do_vocab_cards, "🌅 Kunning so'zi": do_word,
                 "🔁 Takrorlash": extra.do_review, "📈 Statistikam": do_stats, "📅 Haftalik reja": extra.do_plan,
                 "👥 Taklif": do_ref, "👩‍🏫 Sinflar": do_classes, "⭐ Tarif": pay.do_premium,
-                "📱 Ilovani ochish": do_open_app}
+                "📱 Ilovani ochish": do_open_app,
+                "🎧 Diktant": learn.do_dictation, "🔁 Tarjima mashqi": learn.do_translate,
+                "📖 Matn o'qish": learn.do_reading, "🔥 Qiyin so'zlar": learn.do_hard,
+                "🏆 Reyting": learn.do_leaderboard, "🏅 Nishonlar": learn.do_progress}
 
 
 @dp.message(F.text.in_(MENU_TEXTS))
@@ -788,6 +808,8 @@ async def on_text(m: Message):
         if len(AR.findall(m.text)) >= 3:  # arabcha matn - yozma tekshiruv
             await run_check(m, text=m.text)
         return
+    if w[0] == "dict":
+        return await learn.check_dictation(m, m.text)
     if w[0] == "classname":
         return await create_class(m, m.text.strip())
     if w[0] == "plan":
@@ -884,6 +906,12 @@ async def scheduler():
             if 18 <= now.hour < 21 and await db.meta_get("srs") != now.strftime("%Y-%m-%d"):
                 await db.meta_set("srs", now.strftime("%Y-%m-%d"))
                 await broadcast(await db.all("SELECT id FROM users WHERE srs=1"), extra.build_srs)
+            if 20 <= now.hour < 22 and await db.meta_get("goalrem") != now.strftime("%Y-%m-%d"):
+                await db.meta_set("goalrem", now.strftime("%Y-%m-%d"))
+                await learn.goal_reminders(lambda uid, text: bot.send_message(uid, text))
+            if 3 <= now.hour < 6 and await db.meta_get("backup") != now.strftime("%Y-%m-%d"):
+                await db.meta_set("backup", now.strftime("%Y-%m-%d"))
+                await ops.send_backup()
             if 10 <= now.hour < 12 and await db.meta_get("subwarn") != now.strftime("%Y-%m-%d"):
                 await db.meta_set("subwarn", now.strftime("%Y-%m-%d"))
                 await pay.expiry_warnings()
@@ -906,6 +934,13 @@ async def main():
         BotCommand(command="eksport", description="PDF (HTML) va Anki"),
         BotCommand(command="lugat", description="Lug'at kartochkalari"),
         BotCommand(command="soz", description="Kunning so'zi"),
+        BotCommand(command="diktant", description="Eshitib yozish"),
+        BotCommand(command="tarjima", description="Tarjima mashqi"),
+        BotCommand(command="oqish", description="Matn o'qish"),
+        BotCommand(command="qiyin", description="Qiyin so'zlar"),
+        BotCommand(command="nishonlar", description="Kunlik maqsad va nishonlar"),
+        BotCommand(command="reyting", description="Haftalik reyting"),
+        BotCommand(command="promo", description="Promokod kiritish"),
         BotCommand(command="stats", description="Statistika"),
         BotCommand(command="taklif", description="Do'stni taklif qilish"),
         BotCommand(command="sinfyarat", description="O'qituvchi: sinf yaratish"),
@@ -919,8 +954,11 @@ async def main():
         logging.info("Ilova menyu tugmasi o'rnatildi: %s/app", WEBAPP_URL)
     else:
         logging.warning("WEBAPP_URL berilmagan: Ilova menyu tugmasi o'rnatilmadi")
+    ops.install(asyncio.get_running_loop())  # xatolar haqida adminga xabar
     dp.include_router(extra.router)
+    dp.include_router(learn.router)
     dp.include_router(pay.router)
+    dp.include_router(ops.router)
     runner = await start_web(db, TOKEN, ADMIN_KEY, PORT)
     sched = asyncio.create_task(scheduler())
     try:

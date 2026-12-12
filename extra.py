@@ -15,7 +15,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, Message
 import ai
 import content as C
 import pay
-from core import B, K, bot, db, gate, pending, waiting
+from core import B, K, bot, db, gate, pending, reward, say_reward, waiting
 from db import TZ
 
 router = Router()
@@ -88,10 +88,13 @@ async def on_ta(cb: CallbackQuery):
         z["added"] += 1
         verdict = f"❌ Noto'g'ri. To'g'ri javob:\n{right}"
     await cb.message.edit_text(f"{cb.message.text}\n\n{verdict}\n📖 {q['rule']}\n💡 {q['explanation']}")
+    await say_reward(cb.message, await reward(uid, C.XP["test_ok" if ok else "test_bad"]))
     z["i"] += 1
     if z["i"] < len(z["qs"]):
         return await ask_ex(cb.message, uid)
     ex_sessions.pop(uid, None)
+    if z["ok"] == len(z["qs"]):
+        await say_reward(cb.message, await reward(uid, 0, ("perfect_test",)))
     extra = f"\n📚 {z['added']} ta xato daftarga qo'shildi, 1 kundan keyin takrorlashga chiqadi." if z["added"] else ""
     await cb.message.answer(f"🏁 Natija: {z['ok']}/{len(z['qs'])}{extra}",
                             reply_markup=K([B("🔁 Yana shu mavzu", f"tx:{z['topic']}")], [B("🧪 Boshqa mavzu", "m:tx")]))
@@ -149,6 +152,7 @@ async def on_rk(cb: CallbackQuery):
     await cb.answer()
     _, i, k = cb.data.split(":")
     await db.srs_vocab(cb.from_user.id, int(i), k == "1")
+    await say_reward(cb.message, await reward(cb.from_user.id, C.XP["review_ok" if k == "1" else "review_bad"]))
     await review_word(cb.message, cb.from_user.id)
 
 

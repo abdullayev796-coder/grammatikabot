@@ -216,6 +216,51 @@ async def cmd_grant(m: Message, command: CommandObject):
         pass
 
 
+async def grant_days(uid: int, days: int) -> int:
+    """O'qituvchi tarifiga kun qo'shadi (promokod va /grant uchun). Qaytaradi: yangi tugash vaqti."""
+    now = int(time.time())
+    r = await db.one("SELECT expires FROM subs WHERE user_id=?", uid)
+    exp = max(now, r["expires"] if r else 0) + days * 86400
+    await db.run("INSERT INTO subs(user_id,expires,trial,ts) VALUES(?,?,0,?) "
+                 "ON CONFLICT(user_id) DO UPDATE SET expires=excluded.expires, trial=0", uid, exp, now)
+    return exp
+
+
+# ---------------- promokodlar ----------------
+@router.message(Command("promo"))
+async def cmd_promo(m: Message, command: CommandObject):
+    code = (command.args or "").strip()
+    if not code:
+        return await m.answer("Promokodingiz bo'lsa: /promo KOD\nUnga o'qituvchi tarifining bepul kunlari beriladi.")
+    days, err = await db.promo_redeem(m.from_user.id, code)
+    if err:
+        return await m.answer("❌ " + err)
+    exp = await grant_days(m.from_user.id, days)
+    await m.answer(f"🎁 Promokod qabul qilindi! O'qituvchi tarifi {days} kunga uzaytirildi: {fdate(exp)} gacha.")
+
+
+@router.message(Command("promokod"))
+async def cmd_promo_new(m: Message, command: CommandObject):
+    """Admin: /promokod KOD KUN [LIMIT] - yangi promokod yaratadi. /promokod - ro'yxat."""
+    if m.from_user.id not in ADMIN_IDS:
+        return
+    args = (command.args or "").split()
+    if not args:
+        rows = await db.all("SELECT * FROM promos ORDER BY ts DESC LIMIT 20")
+        return await m.answer("🎁 Promokodlar:\n" + ("\n".join(
+            f"{r['code']} — {r['days']} kun, ishlatilgan {r['used']}/{r['max_uses'] or '∞'}" for r in rows) or "yo'q") +
+            "\n\nYangi: /promokod KOD KUN [LIMIT]")
+    try:
+        code, days = args[0].upper(), int(args[1])
+        limit = int(args[2]) if len(args) > 2 else 0
+        assert 1 <= days <= 365 and code.isalnum() and 3 <= len(code) <= 20
+    except (ValueError, IndexError, AssertionError):
+        return await m.answer("Format: /promokod KOD KUN [LIMIT]\nKod: 3-20 ta harf/raqam, kun: 1-365.")
+    await db.run("INSERT INTO promos(code,days,max_uses,ts) VALUES(?,?,?,?) "
+                 "ON CONFLICT(code) DO UPDATE SET days=excluded.days, max_uses=excluded.max_uses", code, days, limit, int(time.time()))
+    await m.answer(f"✅ Promokod {code}: {days} kun, limit {limit or 'cheksiz'}.\nFoydalanuvchilar: /promo {code}")
+
+
 @router.message(Command("refund"))
 async def cmd_refund(m: Message, command: CommandObject):
     if m.from_user.id not in ADMIN_IDS:

@@ -14,7 +14,8 @@ SCHEMA = """
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS users(
  id INTEGER PRIMARY KEY, name TEXT, username TEXT, joined INT, last_seen INT,
- ref_by INT, bonus INT DEFAULT 0, daily_word INT DEFAULT 1, weekly INT DEFAULT 1, srs INT DEFAULT 1);
+ ref_by INT, bonus INT DEFAULT 0, daily_word INT DEFAULT 1, weekly INT DEFAULT 1, srs INT DEFAULT 1,
+ goal INT DEFAULT 20, goal_day TEXT);
 CREATE TABLE IF NOT EXISTS attempts(
  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INT, chat_id INT, ts INT, kind TEXT,
  task_key TEXT, assignment_id INT, overall INT, nahw INT, sarf INT, irob INT,
@@ -30,7 +31,7 @@ CREATE TABLE IF NOT EXISTS mistakes(
 CREATE INDEX IF NOT EXISTS ix_mis_user ON mistakes(user_id);
 CREATE TABLE IF NOT EXISTS feedback(attempt_id INT, user_id INT, vote INT, ts INT, PRIMARY KEY(attempt_id, user_id));
 CREATE TABLE IF NOT EXISTS vocab(user_id INT, word_id INT, known INT, ts INT, box INT DEFAULT 0, due INT,
- PRIMARY KEY(user_id, word_id));
+ fails INT DEFAULT 0, PRIMARY KEY(user_id, word_id));
 CREATE TABLE IF NOT EXISTS classes(id INTEGER PRIMARY KEY AUTOINCREMENT, teacher_id INT, name TEXT, code TEXT UNIQUE, ts INT);
 CREATE TABLE IF NOT EXISTS members(class_id INT, user_id INT, ts INT, PRIMARY KEY(class_id, user_id));
 CREATE TABLE IF NOT EXISTS assignments(id INTEGER PRIMARY KEY AUTOINCREMENT, class_id INT, prompt TEXT, ts INT);
@@ -42,6 +43,10 @@ CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY AUTOINCREMENT, user_i
 CREATE TABLE IF NOT EXISTS rules(key TEXT PRIMARY KEY, title TEXT, body TEXT, ts INT);
 CREATE TABLE IF NOT EXISTS plans(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, owner_id INT, title TEXT,
  focus TEXT, start TEXT, active INT DEFAULT 1, ts INT);
+CREATE TABLE IF NOT EXISTS activity(user_id INT, day TEXT, n INT DEFAULT 0, xp INT DEFAULT 0, PRIMARY KEY(user_id, day));
+CREATE TABLE IF NOT EXISTS badges(user_id INT, code TEXT, ts INT, PRIMARY KEY(user_id, code));
+CREATE TABLE IF NOT EXISTS promos(code TEXT PRIMARY KEY, days INT, max_uses INT, used INT DEFAULT 0, ts INT);
+CREATE TABLE IF NOT EXISTS promo_uses(code TEXT, user_id INT, ts INT, PRIMARY KEY(code, user_id));
 CREATE TABLE IF NOT EXISTS plan_days(plan_id INT, day INT, title TEXT, lesson TEXT, topic TEXT, prompt TEXT,
  sent INT DEFAULT 0, PRIMARY KEY(plan_id, day));
 """
@@ -51,7 +56,8 @@ INTERVALS = [1, 3, 7, 14]  # kun: takrorlash oraliqlari (oraliq takrorlash)
 # Eski bazalarga yangi ustunlarni qo'shish: (jadval, ustun, tavsif)
 MIGRATIONS = [("users", "srs", "INT DEFAULT 1"), ("mistakes", "times", "INT DEFAULT 1"),
               ("mistakes", "box", "INT DEFAULT 0"), ("mistakes", "due", "INT"),
-              ("vocab", "box", "INT DEFAULT 0"), ("vocab", "due", "INT")]
+              ("vocab", "box", "INT DEFAULT 0"), ("vocab", "due", "INT"), ("vocab", "fails", "INT DEFAULT 0"),
+              ("users", "goal", "INT DEFAULT 20"), ("users", "goal_day", "TEXT")]
 
 
 def today() -> str:
@@ -170,8 +176,11 @@ class DB:
                        int(ok), box, due, mast, mid)
 
     async def srs_vocab(self, uid, wid, ok):
-        r = await self.one("SELECT known, box FROM vocab WHERE user_id=? AND word_id=?", uid, wid)
+        r = await self.one("SELECT known, box, fails FROM vocab WHERE user_id=? AND word_id=?", uid, wid)
         now = int(time.time())
+        fails = (r["fails"] or 0) if r else 0
+        # xato qilingan so'z "qiyin" bo'lib boradi; to'g'ri javob qiyinlikni kamaytiradi
+        fails = max(0, fails - 1) if ok else fails + 1
         if not r or not r["known"]:  # yangi so'z
             known, box, due = (1, 0, now + 86400) if ok else (0, 0, None)
         elif ok:
@@ -179,8 +188,95 @@ class DB:
             due = None if box >= 4 else now + INTERVALS[box] * 86400
         else:
             known, box, due = 1, 0, now + 86400
-        await self.run("INSERT OR REPLACE INTO vocab(user_id,word_id,known,ts,box,due) VALUES(?,?,?,?,?,?)",
-                       uid, wid, known, now, box, due)
+        await self.run("INSERT OR REPLACE INTO vocab(user_id,word_id,known,ts,box,due,fails) VALUES(?,?,?,?,?,?,?)",
+                       uid, wid, known, now, box, due, fails)
+
+    async def hard_words(self, uid, limit=15):
+        """Ko'p adashilgan so'zlar (fails>=2), eng qiyini birinchi."""
+        return await self.all("SELECT word_id, fails FROM vocab WHERE user_id=? AND fails>=2 "
+                              "ORDER BY fails DESC, ts LIMIT ?", uid, limit)
+
+    # ---- faollik, kunlik maqsad, reyting ----
+    async def bump(self, uid, xp) -> dict:
+        """Bugungi faollikka xp qo'shadi. Qaytaradi: {xp, before, goal} (bugungi jami, avvalgisi, maqsad)."""
+        d = today()
+        before = await self.one("SELECT xp FROM activity WHERE user_id=? AND day=?", uid, d)
+        await self.run("INSERT INTO activity(user_id,day,n,xp) VALUES(?,?,1,?) "
+                       "ON CONFLICT(user_id,day) DO UPDATE SET n=n+1, xp=xp+excluded.xp", uid, d, xp)
+        u = await self.one("SELECT goal FROM users WHERE id=?", uid)
+        b = before["xp"] if before else 0
+        return {"xp": b + xp, "before": b, "goal": (u["goal"] if u and u["goal"] else 20)}
+
+    async def goal_today(self, uid) -> dict:
+        a = await self.one("SELECT xp FROM activity WHERE user_id=? AND day=?", uid, today())
+        u = await self.one("SELECT goal FROM users WHERE id=?", uid)
+        return {"xp": a["xp"] if a else 0, "goal": (u["goal"] if u and u["goal"] else 20)}
+
+    async def week_xp(self, uid) -> int:
+        since = (datetime.now(TZ).date() - timedelta(days=6)).strftime("%Y-%m-%d")
+        r = await self.one("SELECT COALESCE(SUM(xp),0) s FROM activity WHERE user_id=? AND day>=?", uid, since)
+        return r["s"]
+
+    async def leaderboard(self, uid, class_id=None, limit=10) -> dict:
+        """Oxirgi 7 kunlik xp bo'yicha reyting. class_id berilsa faqat sinf a'zolari (+o'qituvchi chiqmaydi)."""
+        since = (datetime.now(TZ).date() - timedelta(days=6)).strftime("%Y-%m-%d")
+        flt, args = "", [since]
+        if class_id:
+            flt = "AND a.user_id IN (SELECT user_id FROM members WHERE class_id=?)"
+            args.append(class_id)
+        rows = await self.all(f"SELECT a.user_id id, u.name, SUM(a.xp) xp FROM activity a LEFT JOIN users u ON u.id=a.user_id "
+                              f"WHERE a.day>=? {flt} GROUP BY a.user_id HAVING xp>0 ORDER BY xp DESC, a.user_id", *args)
+        rank = next((i for i, r in enumerate(rows, 1) if r["id"] == uid), None)
+        return {"top": rows[:limit], "rank": rank, "total": len(rows),
+                "me": next((r["xp"] for r in rows if r["id"] == uid), 0)}
+
+    async def set_goal(self, uid, goal):
+        await self.run("UPDATE users SET goal=? WHERE id=?", goal, uid)
+
+    # ---- nishonlar ----
+    async def check_badges(self, uid, extra=()) -> list[str]:
+        """Shartlarga qarab yangi nishonlarni beradi; yangi olinganlar kodlarini qaytaradi."""
+        have = {r["code"] for r in await self.all("SELECT code FROM badges WHERE user_id=?", uid)}
+        att = await self.one("SELECT COUNT(*) n, COALESCE(MAX(overall),0) best FROM attempts WHERE user_id=?", uid)
+        words = (await self.one("SELECT COUNT(*) n FROM vocab WHERE user_id=? AND known=1", uid))["n"]
+        mast = (await self.one("SELECT COUNT(*) n FROM mistakes WHERE user_id=? AND mastered=1", uid))["n"]
+        streak = (await self.stats(uid))["streak"]
+        earned = {"first": att["n"] >= 1, "checks10": att["n"] >= 10, "checks50": att["n"] >= 50,
+                  "streak3": streak >= 3, "streak7": streak >= 7, "streak30": streak >= 30,
+                  "words25": words >= 25, "words100": words >= 100, "mastered10": mast >= 10,
+                  "b1": att["best"] >= 45, "b2": att["best"] >= 60, "c1": att["best"] >= 75}
+        for e in extra:
+            earned[e] = True
+        new = [c for c, ok in earned.items() if ok and c not in have]
+        now = int(time.time())
+        for c in new:
+            await self.run("INSERT OR IGNORE INTO badges(user_id,code,ts) VALUES(?,?,?)", uid, c, now)
+        return new
+
+    # ---- promokodlar ----
+    async def promo_redeem(self, uid, code):
+        """Qaytaradi: (kunlar, None) yoki (None, xato matni)."""
+        code = code.strip().upper()
+        p = await self.one("SELECT * FROM promos WHERE code=?", code)
+        if not p:
+            return None, "Bunday promokod topilmadi."
+        if await self.one("SELECT 1 x FROM promo_uses WHERE code=? AND user_id=?", code, uid):
+            return None, "Bu promokodni allaqachon ishlatgansiz."
+        if p["max_uses"] and p["used"] >= p["max_uses"]:
+            return None, "Bu promokod limiti tugagan."
+        await self.run("INSERT INTO promo_uses(code,user_id,ts) VALUES(?,?,?)", code, uid, int(time.time()))
+        await self.run("UPDATE promos SET used=used+1 WHERE code=?", code)
+        return p["days"], None
+
+    # ---- zaxira ----
+    def backup_to(self, path):
+        """Ishlayotgan bazaning izchil nusxasi (sqlite backup API)."""
+        with self.lock:
+            dst = sqlite3.connect(path)
+            try:
+                self.c.backup(dst)
+            finally:
+                dst.close()
 
     async def due_counts(self, uid):
         now = int(time.time())
@@ -204,7 +300,8 @@ class DB:
         weekly = {k: [avg(w, k) for w in weeks] for k in CRIT + ["overall"]}
         tot = await self.one("SELECT COUNT(*) n, ROUND(AVG(overall)) a FROM attempts WHERE user_id=?", uid)
         days = [r["d"] for r in await self.all(
-            "SELECT DISTINCT date(ts+18000,'unixepoch') d FROM attempts WHERE user_id=? ORDER BY d DESC LIMIT 400", uid)]
+            "SELECT d FROM (SELECT DISTINCT date(ts+18000,'unixepoch') d FROM attempts WHERE user_id=? "
+            "UNION SELECT day d FROM activity WHERE user_id=? AND xp>0) ORDER BY d DESC LIMIT 400", uid, uid)]
         streak, cur = 0, datetime.now(TZ).date()
         if days and days[0] == str(cur - timedelta(days=1)):
             cur -= timedelta(days=1)

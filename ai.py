@@ -268,3 +268,58 @@ async def rule_lesson(rule: str, wrong: str, right: str) -> str:
         model=MODEL, contents=prompt,
         config=types.GenerateContentConfig(thinking_config=types.ThinkingConfig(thinking_level="low")))
     return r.text.strip()
+
+
+# ---------------- diktant ----------------
+class Dictation(BaseModel):
+    sentence: str = Field(description="Arabcha gap, to'liq harakatlar bilan, 5-9 so'z")
+    translation: str = Field(description="O'zbekcha tarjima")
+
+
+DICT_THEMES = ["oila", "maktab", "ovqat", "safar", "ish", "shahar", "ob-havo", "sog'liq", "bozor", "do'stlik", "sport", "kitob"]
+
+
+async def make_dictation() -> Dictation:
+    theme = random.choice(DICT_THEMES)
+    prompt = (f"Arab tili (fusha) diktanti uchun bitta oddiy gap yoz. Mavzu: {theme}. Daraja: boshlang'ich-o'rta. "
+              "5-9 so'z, to'liq harakatlar (tashkil) bilan, imlosi aniq, ovoz chiqarib o'qishga qulay. "
+              "Tinish belgilarisiz yoki bitta nuqta bilan. Tarjimani o'zbek tilida yoz.")
+    d = await _json(prompt, Dictation)
+    if not d.sentence.strip():
+        raise ValueError("bo'sh gap")
+    return d
+
+
+# ---------------- matn o'qish ----------------
+class RQ(BaseModel):
+    question: str = Field(description="O'zbekcha savol (matn mazmuni bo'yicha)")
+    options: list[str] = Field(description="Aynan 3 ta o'zbekcha javob varianti")
+    answer: int = Field(description="To'g'ri variant indeksi 0-2")
+    explanation: str = Field(description="Matndan qaysi joyga tayanilgani, 1 gap, o'zbekcha")
+
+
+class Reading(BaseModel):
+    title: str = Field(description="Matn sarlavhasi (arabcha)")
+    text: str = Field(description="Arabcha matn 50-80 so'z, harakatlar bilan")
+    translation: str = Field(description="Matnning o'zbekcha tarjimasi")
+    questions: list[RQ]
+
+
+async def make_reading() -> dict:
+    theme = random.choice(DICT_THEMES)
+    prompt = (f"Arab tili (fusha) o'qish mashqi: mavzu '{theme}'. Boshlang'ich-o'rta daraja uchun 50-80 so'zli qisqa matn "
+              "(harakatlar bilan), uning o'zbekcha tarjimasi va mazmunni tekshiruvchi aynan 4 ta savol. Har savolda 3 variant, "
+              "faqat bittasi to'g'ri, javob matndan aniq bilinadigan bo'lsin. Savol va variantlar o'zbek tilida.")
+    r = await _json(prompt, Reading)
+    qs = []
+    for q in r.questions:
+        if len(q.options) != 3 or len(set(q.options)) != 3 or not 0 <= q.answer < 3:
+            continue
+        opts = list(enumerate(q.options))
+        random.shuffle(opts)
+        qs.append({"question": q.question, "options": [o for _, o in opts],
+                   "answer": [i for i, (orig, _) in enumerate(opts) if orig == q.answer][0],
+                   "explanation": q.explanation})
+    if len(qs) < 2 or not r.text.strip():
+        raise ValueError("o'qish mashqi yaroqsiz")
+    return {"title": r.title, "text": r.text, "translation": r.translation, "questions": qs}

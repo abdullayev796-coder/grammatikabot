@@ -2,7 +2,7 @@
 
 CRIT = ["nahw", "sarf", "irob", "talaffuz", "ravonlik"]
 CRIT_UZ = {"nahw": "Nahv", "sarf": "Sarf", "irob": "I'rob", "talaffuz": "Talaffuz", "ravonlik": "Ravonlik"}
-TYPE_UZ = {"nahw": "Nahv", "sarf": "Sarf", "irob": "I'rob", "talaffuz": "Talaffuz", "lugat": "Lug'at"}
+TYPE_UZ = {"nahw": "Nahv", "sarf": "Sarf", "irob": "I'rob", "talaffuz": "Talaffuz", "lugat": "Lug'at", "imlo": "Imlo"}
 
 
 def level_of(score: int) -> str:
@@ -85,5 +85,55 @@ TOPICS = {
     "sifat": ("Sifat va mavsuf moslashuvi", "النعت والمنعوت: المطابقة في الجنس والعدد والتعريف والإعراب"),
     "adad": ("Sanoq sonlar (adad va ma'dud)", "العدد والمعدود: مخالفة العدد للمعدود من 3 إلى 10"),
     "jar": ("Jar harflari", "حروف الجر ومجرورها: في، على، من، إلى، عن، ب، ل"),
+    "harakat": ("Harakat qo'yish (tashkil)", "التشكيل: اختيار الضبط الصحيح (الحركات الكاملة) للكلمة المحذوفة داخل الجملة. "
+                "الخيارات الأربعة هي الكلمة نفسها بحركات مختلفة (مثلاً: الطَّالِبُ / الطَّالِبَ / الطَّالِبِ، "
+                "كَتَبَ / كُتِبَ / كُتُبٌ). kind=irob ishlating"),
     "nafy": ("Inkor shakllari", "النفي: ما، لا، لم، لن، ليس وما بعدها من حركات"),
 }
+
+
+# Tarjima mashqi: (o'zbekcha gap, namunaviy arabcha javob). Yangisini OXIRIGA qo'shing.
+TRANS = [
+    ("Men talabaman.", "أَنَا طَالِبٌ."),
+    ("Bu kitob qiziqarli.", "هٰذَا الْكِتَابُ مُمْتِعٌ."),
+    ("Biz har kuni maktabga boramiz.", "نَذْهَبُ إِلَى الْمَدْرَسَةِ كُلَّ يَوْمٍ."),
+    ("Kecha men do'stimni ko'rdim.", "رَأَيْتُ صَدِيقِي أَمْسِ."),
+    ("Uyimiz katta va chiroyli.", "بَيْتُنَا كَبِيرٌ وَجَمِيلٌ."),
+    ("U arab tilini o'rganyapti.", "هُوَ يَتَعَلَّمُ اللُّغَةَ الْعَرَبِيَّةَ."),
+    ("Men choy ichishni yaxshi ko'raman.", "أُحِبُّ شُرْبَ الشَّايِ."),
+    ("Ertaga biz safarga chiqamiz.", "سَنُسَافِرُ غَدًا."),
+    ("Mening opam shifokor.", "أُخْتِي طَبِيبَةٌ."),
+    ("Dars soat to'qqizda boshlanadi.", "يَبْدَأُ الدَّرْسُ فِي السَّاعَةِ التَّاسِعَةِ."),
+    ("Siz qayerda ishlaysiz?", "أَيْنَ تَعْمَلُ؟"),
+    ("Bu mashina juda qimmat.", "هٰذِهِ السَّيَّارَةُ غَالِيَةٌ جِدًّا."),
+    ("Ular kutubxonada kitob o'qiyaptilar.", "هُمْ يَقْرَؤُونَ كُتُبًا فِي الْمَكْتَبَةِ."),
+    ("Ota-onam shaharda yashaydi.", "يَسْكُنُ وَالِدَايَ فِي الْمَدِينَةِ."),
+    ("Kecha kech uxladim.", "نِمْتُ مُتَأَخِّرًا أَمْسِ."),
+    ("Bugun ob-havo issiq.", "الطَّقْسُ حَارٌّ الْيَوْمَ."),
+    ("Iltimos, menga yordam bering.", "مِنْ فَضْلِكَ سَاعِدْنِي."),
+    ("Men bu so'zning ma'nosini tushunmadim.", "لَمْ أَفْهَمْ مَعْنَى هٰذِهِ الْكَلِمَةِ."),
+    ("Vaqtim bo'lsa, senga kelaman.", "إِنْ كَانَ عِنْدِي وَقْتٌ فَسَآتِي إِلَيْكَ."),
+    ("O'qituvchi talabalarga savol berdi.", "سَأَلَ الْمُعَلِّمُ الطُّلَّابَ سُؤَالًا."),
+]
+
+# Nishonlar: kod -> (belgi, nom, shart)
+BADGES = {
+    "first": ("🎙", "Birinchi qadam", "Birinchi tekshiruv"),
+    "checks10": ("🔟", "O'n mashq", "10 ta tekshiruv"),
+    "checks50": ("💪", "Qat'iyatli", "50 ta tekshiruv"),
+    "streak3": ("🔥", "3 kun ketma-ket", "3 kun ketma-ket mashq"),
+    "streak7": ("🔥", "Haftalik seriya", "7 kun ketma-ket mashq"),
+    "streak30": ("🏔", "Oylik seriya", "30 kun ketma-ket mashq"),
+    "words25": ("🔤", "25 ta so'z", "25 ta so'z o'rgandingiz"),
+    "words100": ("📚", "100 ta so'z", "100 ta so'z o'rgandingiz"),
+    "mastered10": ("🧠", "Xatolar ustasi", "10 ta xatoni o'zlashtirdingiz"),
+    "perfect_test": ("🏆", "Xatosiz test", "Testda 5 dan 5"),
+    "dictation": ("🎧", "Diktant ustasi", "Diktantni xatosiz yozdingiz"),
+    "reading": ("📖", "Zukko o'quvchi", "Matn savollariga hammasi to'g'ri"),
+    "b1": ("🥉", "Daraja B1", "Natija 45+ ball"),
+    "b2": ("🥈", "Daraja B2", "Natija 60+ ball"),
+    "c1": ("🥇", "Daraja C1", "Natija 75+ ball"),
+}
+GOALS = [10, 20, 40, 60]  # kunlik maqsad variantlari (xp)
+XP = {"check": 10, "test_ok": 3, "test_bad": 1, "review_ok": 2, "review_bad": 1, "dict_ok": 6, "dict_bad": 2,
+      "read_ok": 3, "read_bad": 1}

@@ -54,7 +54,7 @@ MENUS = {
              ["🏆 Reyting", "🏅 Nishonlar"],
              ["📅 Haftalik reja", "👥 Taklif"],
              ["👩‍🏫 Sinflar", "⭐ Tarif"]],
-    "speak": [["🎯 Mashq (ovoz)", "⏱ Monolog"], ["🔁 Tarjima mashqi", "📝 Vazifalarim"], [BACK]],
+    "speak": [["🎓 CEFR Speaking"], ["🎯 Mashq (ovoz)", "⏱ Monolog"], ["🔁 Tarjima mashqi", "📝 Vazifalarim"], [BACK]],
     "write": [["✍️ Matn tekshirish", "🎧 Diktant"], ["🔁 Tarjima mashqi", "📖 Qoidalar"], [BACK]],
     "gram": [["🧪 Mavzuli test", "📖 Matn o'qish"], ["📚 Xatolarim", "📖 Qoidalar kutubxonasi"], ["📤 Eksport"], [BACK]],
     "vocab": [["🔤 Lug'at kartochkalari", "🌅 Kunning so'zi"], ["🔥 Qiyin so'zlar"], [BACK]],

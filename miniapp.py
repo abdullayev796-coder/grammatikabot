@@ -16,8 +16,10 @@ import ai
 import content as C
 import extra
 import pay
+import cefr
+import cefr_data as CD
 import learn
-from core import FREE_DAILY, bot, db, gate, reward
+from core import FREE_DAILY, bot, db, gate, pending, reward
 from card import make_card
 from db import TZ
 
@@ -585,6 +587,41 @@ async def promo_use(user, q, body):
     return {"ok": True, "days": days, "until": datetime.fromtimestamp(exp, TZ).strftime("%d.%m.%Y")}
 
 
+# ---------------- CEFR Speaking ----------------
+async def cefr_parts(user, q, body):
+    return {"parts": [{"code": c, "name": v[0], "desc": v[1], "n": len(v[2]), "prep": v[3], "speak": v[4]}
+                      for c, v in CD.PARTS.items()]}
+
+
+async def cefr_q(user, q, body):
+    part = q.get("part", "")
+    if part not in CD.PARTS:
+        return {"error": "bad"}
+    n = len(CD.PARTS[part][2])
+    try:
+        idx = int(q["idx"]) % n if q.get("idx") not in (None, "") else random.randrange(n)
+    except ValueError:
+        return {"error": "bad"}
+    name, desc, _, prep, speak = CD.PARTS[part]
+    return {"part": part, "idx": idx, "n": n, "name": name, "desc": desc, "prep": prep, "speak": speak,
+            "text": CD.show(part, idx)[0].split("\n\n", 1)[1]}
+
+
+async def cefr_send(user, q, body):
+    uid = user["id"]
+    k = cefr.key(str(body.get("part")), body.get("idx"))
+    t = cefr.task_for(k)
+    if not t:
+        return {"error": "bad"}
+    pending[uid] = k
+    try:
+        await bot.send_message(uid, f"🎓 {t[0]}\n\n🎙 Ovozli xabar yuboring, men baholab beraman.")
+    except Exception:
+        logging.exception("cefr send")
+        return {"error": "Botga yuborib bo'lmadi. Botda /start bosing."}
+    return {"ok": True}
+
+
 ROUTES = {
     ("GET", "/api/home"): home, ("GET", "/api/mistakes"): mistakes, ("GET", "/api/review"): review,
     ("POST", "/api/review/answer"): review_answer, ("GET", "/api/vocab"): vocab, ("GET", "/api/vocab/cards"): vocab_cards,
@@ -600,5 +637,6 @@ ROUTES = {
     ("POST", "/api/dict/check"): dict_check, ("POST", "/api/dict/give"): dict_give,
     ("POST", "/api/read/start"): read_start, ("POST", "/api/read/answer"): read_answer,
     ("GET", "/api/leaderboard"): leaderboard, ("POST", "/api/goal"): goal_set,
+    ("GET", "/api/cefr"): cefr_parts, ("GET", "/api/cefr/q"): cefr_q, ("POST", "/api/cefr/send"): cefr_send,
     ("POST", "/api/card"): card_send, ("POST", "/api/promo"): promo_use,
 }

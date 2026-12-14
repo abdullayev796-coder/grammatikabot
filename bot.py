@@ -22,6 +22,7 @@ from aiogram.types import (BotCommand, BufferedInputFile, CallbackQuery, InlineK
 import ai
 import content as C
 import extra
+import cefr
 import learn
 import ops
 import pay
@@ -37,6 +38,7 @@ HELP = """🎙 Arabcha ovozli xabar yuboring yoki arabcha gap yozing — grammat
 Guruhga qo'shsangiz, u yerdagi ovozli xabarlarni ham tekshiraman.
 
 /mashq — savol berib, javobingizni baholayman
+/cefr — CEFR Speaking (Part 1.1, 1.2, 2, 3)
 /monolog — 1 daqiqa tayyorlanish + 2 daqiqa gapirish
 /test — grammatika testlari (kaana, inna, idofa, jam' ...)
 /takrorlash — bugungi takrorlash (1 → 3 → 7 → 14 kun)
@@ -72,6 +74,8 @@ async def resolve_task(key):
         if kind == "p":
             ar, uz, pts = C.CARDS[int(ident)]
             return f"📝 {ar}\n({uz})", f"Monolog mavzusi: {ar} ({uz}). Reja: {'; '.join(pts)}"
+        if kind == "c":
+            return cefr.task_for(key)
         if kind == "t":
             uz, ar = C.TRANS[int(ident)]
             return (f"📝 Arabchaga tarjima qiling:\n«{uz}»",
@@ -773,7 +777,7 @@ async def do_word(m: Message, uid: int):
     await cmd_word(m)
 
 
-MENU_ACTIONS = {"🎯 Mashq (ovoz)": do_task, "⏱ Monolog": do_p2, "📝 Vazifalarim": do_tasks,
+MENU_ACTIONS = {"🎓 CEFR Speaking": cefr.do_cefr, "🎯 Mashq (ovoz)": do_task, "⏱ Monolog": do_p2, "📝 Vazifalarim": do_tasks,
                 "✍️ Matn tekshirish": do_text_hint, "📖 Qoidalar": extra.do_rules, "📖 Qoidalar kutubxonasi": extra.do_rules,
                 "🧪 Mavzuli test": extra.do_topics, "📚 Xatolarim": do_mistakes, "📤 Eksport": extra.do_export,
                 "🔤 Lug'at kartochkalari": do_vocab_cards, "🌅 Kunning so'zi": do_word,
@@ -925,6 +929,7 @@ async def scheduler():
 async def main():
     await bot.set_my_commands([
         BotCommand(command="mashq", description="Savolga ovoz bilan javob"),
+        BotCommand(command="cefr", description="CEFR Speaking: Part 1.1, 1.2, 2, 3"),
         BotCommand(command="monolog", description="Monolog: 1 daq tayyorlanish + 2 daq gapirish"),
         BotCommand(command="test", description="Grammatika testlari"),
         BotCommand(command="takrorlash", description="Bugungi takrorlash"),
@@ -957,6 +962,7 @@ async def main():
     ops.install(asyncio.get_running_loop())  # xatolar haqida adminga xabar
     dp.include_router(extra.router)
     dp.include_router(learn.router)
+    dp.include_router(cefr.router)
     dp.include_router(pay.router)
     dp.include_router(ops.router)
     runner = await start_web(db, TOKEN, ADMIN_KEY, PORT)

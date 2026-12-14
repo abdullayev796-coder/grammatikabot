@@ -235,11 +235,13 @@ VIEWS.write=async()=>`<h2>✍️ Yozib tekshirish</h2>
   <div class="col" style="margin-top:12px"><button class="btn" id="go">Tekshirish</button>
   <button class="btn ghost" id="voice">🎙 Ovoz bilan tekshirish (botga o'tish)</button></div><div id="res"></div>
   <h3>Mashqlar</h3><div class="card"><div class="item" id="trb"><div class="ic">🔁</div><div class="grow"><b>Tarjima mashqi</b><small class="muted">O'zbekchadan arabchaga</small></div>›</div>
+  <div class="item" id="cfb"><div class="ic">🎓</div><div class="grow"><b>CEFR Speaking</b><small class="muted">Part 1.1, 1.2, 2, 3 · 15 tadan savol</small></div>›</div>
   <div class="item" id="dkb"><div class="ic">🎧</div><div class="grow"><b>Diktant</b><small class="muted">Eshiting va yozing</small></div>›</div></div>`;
 AFTER.write=()=>{
   document.getElementById('voice').onclick=()=>{try{tg.close()}catch(e){}};
   document.getElementById('trb').onclick=()=>window.go('translate',1);
   document.getElementById('dkb').onclick=()=>window.go('dictation',1);
+  document.getElementById('cfb').onclick=()=>window.go('cefr',1);
   const go=document.getElementById('go'),txt=document.getElementById('txt'),res=document.getElementById('res');
   go.onclick=async()=>{
     if(txt.value.trim().length<3)return toast('Avval arabcha gap yozing');
@@ -341,8 +343,38 @@ async function startReading(){
   intro();
 }
 
+/* ---------- CEFR speaking ---------- */
+VIEWS.cefr=async()=>{
+  const d=await api('/api/cefr');
+  return `<h2>🎓 CEFR Speaking</h2><p class="muted" style="margin-top:-4px">Partni tanlang. Savolni ko'ring, taymerni yoqing va botda ovozli javob bering.</p>
+  <div class="card">${d.parts.map(p=>`<div class="item" data-cp="${p.code}"><div class="grow"><b>${E(p.name)}</b><small class="muted">${E(p.desc)} · ${p.n} savol</small></div>›</div>`).join('')}</div>`;
+};
+AFTER.cefr=()=>view.querySelectorAll('[data-cp]').forEach(el=>el.onclick=()=>cefrQ(el.dataset.cp));
+let cfT=null;
+const mmss=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+async function cefrQ(part,idx){
+  clearInterval(cfT);hap();view.innerHTML=skel;
+  let d;try{d=await api('/api/cefr/q?part='+part+(idx!=null?'&idx='+idx:''))}catch(e){return toast('Yuklab bo\'lmadi')}
+  if(d.error)return toast('Xatolik');
+  view.innerHTML=`<div class="row sp"><h2 style="margin:0">${E(d.name)}</h2><span class="muted">${d.idx+1}/${d.n}</span></div><p class="muted" style="margin-top:2px">${E(d.desc)}</p>
+    <div class="card" style="font-size:18px">${d.text.split('\n').map(l=>l?`<div dir="auto" class="ar" style="text-align:start;line-height:1.6">${E(l)}</div>`:'<div style="height:8px"></div>').join('')}</div>
+    <div class="card center" style="margin-top:12px"><div class="muted" id="cfl">Tayyor</div><div class="big" id="cft">${mmss(d.prep>=10?d.prep:d.speak)}</div>
+    <button class="btn sm" style="margin-top:10px" id="cfs">▶️ Taymerni boshlash</button></div>
+    <div class="col" style="margin-top:12px"><button class="btn" id="cfa">🎙 Botda javob berish</button>
+    <button class="btn ghost" id="cfn">🎲 Boshqa savol</button><button class="btn ghost" onclick="go('cefr')">⬅️ Partlar</button></div>`;
+  document.getElementById('cfn').onclick=()=>cefrQ(part);
+  document.getElementById('cfa').onclick=async()=>{try{const r=await api('/api/cefr/send',{part,idx:d.idx});
+    if(r.error)return toast(r.error);notif('success');toast('Savol botga yuborildi');setTimeout(()=>{try{tg.close()}catch(e){}},700)}catch(e){toast('Xatolik')}};
+  document.getElementById('cfs').onclick=()=>{
+    clearInterval(cfT);const ph=d.prep>=10?[['🧠 Tayyorlanish',d.prep],['🎙 Gapiring!',d.speak]]:[['🎙 Gapiring!',d.speak]];
+    let i=0,left=ph[0][1];const L=document.getElementById('cfl'),T=document.getElementById('cft');L.textContent=ph[0][0];T.textContent=mmss(left);
+    cfT=setInterval(()=>{left--;if(left<=0){i++;if(i>=ph.length){clearInterval(cfT);L.textContent='⏰ Vaqt tugadi';T.textContent='0:00';notif('warning');return}
+      left=ph[i][1];L.textContent=ph[i][0];notif('success')}T.textContent=mmss(left)},1000)};
+}
+
 /* ---------- yana ---------- */
 VIEWS.more=async()=>`<h2>Yana</h2><div class="card">
+  <div class="item" onclick="go('cefr',1)"><div class="ic">🎓</div><div class="grow"><b>CEFR Speaking</b><small class="muted">Part 1.1, 1.2, 2, 3</small></div>›</div>
   <div class="item" onclick="go('mistakes',1)"><div class="ic">📚</div><div class="grow"><b>Xatolar daftari</b><small class="muted">Barcha xatolar va qoidalar</small></div>›</div>
   <div class="item" onclick="go('plan',1)"><div class="ic">📅</div><div class="grow"><b>Haftalik reja</b><small class="muted">Shaxsiy 7 kunlik reja</small></div>›</div>
   <div class="item" onclick="go('classes',1)"><div class="ic">👩‍🏫</div><div class="grow"><b>Sinflar</b><small class="muted">O'qituvchi va o'quvchi</small></div>›</div>

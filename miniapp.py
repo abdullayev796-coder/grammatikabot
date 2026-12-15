@@ -607,6 +607,44 @@ async def cefr_q(user, q, body):
             "text": CD.show(part, idx)[0].split("\n\n", 1)[1]}
 
 
+async def cefr_stats(user, q, body):
+    st = await db.cefr_stats(user["id"])
+    parts = []
+    for c, v in CD.PARTS.items():
+        d = st["parts"].get(c)
+        parts.append({"code": c, "name": v[0], "desc": v[1], **(d or {"n": 0, "avg": None, "best": None, "last": None, "pron": None})})
+    return {"parts": parts, "recent": [r["overall"] for r in st["recent"]]}
+
+
+async def cefr_model(user, q, body):
+    part = q.get("part", "")
+    try:
+        idx = int(q.get("idx"))
+        assert part in CD.PARTS and 0 <= idx < len(CD.PARTS[part][2])
+    except (TypeError, ValueError, AssertionError):
+        return {"error": "bad"}
+    try:
+        return await cefr.model_answer(part, idx)
+    except Exception:
+        logging.exception("miniapp cefr namuna")
+        return {"error": "Namunani tayyorlab bo'lmadi, keyinroq urinib ko'ring."}
+
+
+async def cefr_img(user, q, body):
+    try:
+        idx = int(body.get("idx"))
+        assert 0 <= idx < len(CD.P12)
+    except (TypeError, ValueError, AssertionError):
+        return {"error": "bad"}
+    try:
+        a, b = await cefr.images(idx)
+    except Exception:
+        logging.exception("miniapp cefr rasm")
+        return {"error": "Rasmlarni yaratib bo'lmadi. Matnli tavsifdan foydalaning."}
+    enc = lambda x: "data:image/png;base64," + base64.b64encode(x).decode()
+    return {"a": enc(a), "b": enc(b)}
+
+
 async def cefr_send(user, q, body):
     uid = user["id"]
     k = cefr.key(str(body.get("part")), body.get("idx"))
@@ -638,5 +676,6 @@ ROUTES = {
     ("POST", "/api/read/start"): read_start, ("POST", "/api/read/answer"): read_answer,
     ("GET", "/api/leaderboard"): leaderboard, ("POST", "/api/goal"): goal_set,
     ("GET", "/api/cefr"): cefr_parts, ("GET", "/api/cefr/q"): cefr_q, ("POST", "/api/cefr/send"): cefr_send,
+    ("GET", "/api/cefr/stats"): cefr_stats, ("GET", "/api/cefr/model"): cefr_model, ("POST", "/api/cefr/img"): cefr_img,
     ("POST", "/api/card"): card_send, ("POST", "/api/promo"): promo_use,
 }

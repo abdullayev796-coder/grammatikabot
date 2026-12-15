@@ -88,25 +88,21 @@ async def on_answer(cb: CallbackQuery):
     await finish(cb.message, uid, d, st["ok"], len(qs))
 
 
-async def finish(m: Message, uid: int, d, ok: int, n: int):
+async def link_for(code):
+    me = (await bot.get_me()).username
+    return f"https://t.me/{me}?start=duel_{code}"
+
+
+async def settle(uid: int, d, ok: int, n: int) -> dict:
+    """Duel yakunini hisoblaydi (bot va ilova uchun umumiy)."""
     code = d["code"]
     if uid == d["creator"] and d["c_score"] is None:
         await db.run("UPDATE duels SET c_score=? WHERE code=?", ok, code)
-        me = (await bot.get_me()).username
-        link = f"https://t.me/{me}?start=duel_{code}"
-        return await m.answer(f"Natijangiz: {ok}/{n}\n\nEndi do'stingizni chaqiring 👇\n{link}",
-                              reply_markup=K([B("📨 Havolani ulashish", "dux:share:" + code)]))
-    # raqib
+        return {"role": "creator", "score": ok, "n": n, "link": await link_for(code)}
     await db.run("UPDATE duels SET o_score=?, done=1 WHERE code=?", ok, code)
     c = d["c_score"]
-    res = "🤝 Durang!" if ok == c else ("🏆 Siz yutdingiz!" if ok > c else "😔 Bu safar yutqazdingiz.")
-    await m.answer(f"⚔️ Duel natijasi\nSiz: {ok}/{n} · Raqib: {c}/{n}\n{res}")
-    win = None
-    if ok > c:
-        win = uid
-    elif c > ok:
-        win = d["creator"]
-    await say_reward(m, await reward(uid, 8 + 2 * ok, ("duel_win",) if win == uid else ()))
+    win = uid if ok > c else (d["creator"] if c > ok else None)
+    rw = await reward(uid, 8 + 2 * ok, ("duel_win",) if win == uid else ())
     try:
         await bot.send_message(d["creator"], f"⚔️ Duel natijasi ({d['title']})\nSiz: {c}/{n} · Raqib: {ok}/{n}\n"
                                + ("🤝 Durang!" if win is None else "🏆 Siz yutdingiz!" if win == d["creator"] else "😔 Yutqazdingiz."))
@@ -116,6 +112,18 @@ async def finish(m: Message, uid: int, d, ok: int, n: int):
             await bot.send_message(d["creator"], "\n".join(reward_lines(r)))
     except Exception:
         pass
+    return {"role": "opponent", "score": ok, "c": c, "n": n, "result": "draw" if win is None else ("win" if win == uid else "lose"),
+            "reward": rw}
+
+
+async def finish(m: Message, uid: int, d, ok: int, n: int):
+    r = await settle(uid, d, ok, n)
+    if r["role"] == "creator":
+        return await m.answer(f"Natijangiz: {ok}/{n}\n\nEndi do'stingizni chaqiring 👇\n{r['link']}",
+                              reply_markup=K([B("📨 Havolani ulashish", "dux:share:" + d["code"])]))
+    res = {"draw": "🤝 Durang!", "win": "🏆 Siz yutdingiz!", "lose": "😔 Bu safar yutqazdingiz."}[r["result"]]
+    await m.answer(f"⚔️ Duel natijasi\nSiz: {ok}/{n} · Raqib: {r['c']}/{n}\n{res}")
+    await say_reward(m, r["reward"])
 
 
 @router.callback_query(F.data.startswith("dux:share:"))

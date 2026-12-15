@@ -17,6 +17,8 @@ import content as C
 import extra
 import pay
 import cefr
+import chat
+import duel
 import cefr_data as CD
 import learn
 from core import FREE_DAILY, bot, db, gate, pending, reward
@@ -660,6 +662,157 @@ async def cefr_send(user, q, body):
     return {"ok": True}
 
 
+# ---------------- AI suhbatdosh (ilova) ----------------
+_chats, _duels = {}, {}
+
+
+async def _audio(text):
+    """Javobni ovozga aylantiradi (data URL) yoki None."""
+    try:
+        async with gate:
+            wav = await ai.tts(text[:600])
+        mp3 = await asyncio.to_thread(ai.wav_to_mp3, wav)
+        return (f"data:audio/mpeg;base64,{base64.b64encode(mp3).decode()}" if mp3
+                else f"data:audio/wav;base64,{base64.b64encode(wav).decode()}")
+    except Exception:
+        logging.warning("miniapp tts xatosi")
+        return None
+
+
+async def chat_list(user, q, body):
+    return {"scenarios": [{"key": k, "emoji": v[0], "title": v[1]} for k, v in chat.SCENARIOS.items()],
+            "max": chat.MAX_TURNS}
+
+
+async def chat_start(user, q, body):
+    uid, k = user["id"], body.get("sc")
+    if k not in chat.SCENARIOS:
+        return {"error": "bad"}
+    try:
+        async with gate:
+            o = await ai.chat_open(chat.SCENARIOS[k][2])
+    except Exception:
+        logging.exception("miniapp suhbat")
+        return {"error": "Suhbatni boshlab bo'lmadi, birozdan keyin urinib ko'ring."}
+    _chats[uid] = {"sc": k, "hist": [("a", o.reply)], "n": 0, "errs": []}
+    return {"reply": o.reply, "reply_uz": o.reply_uz, "audio": await _audio(o.reply),
+            "title": f"{chat.SCENARIOS[k][0]} {chat.SCENARIOS[k][1]}"}
+
+
+async def chat_finish(uid):
+    st = _chats.pop(uid, None)
+    if not st or st["n"] == 0:
+        return None
+    if st["errs"]:
+        await db.add_mistakes(uid, None, st["errs"])
+    codes = ("chat",) if st["n"] >= chat.MAX_TURNS else ()
+    return {"n": st["n"], "errors": len(st["errs"]), "reward": await reward(uid, 5 + 3 * st["n"], codes)}
+
+
+async def chat_turn(user, q, body):
+    uid, st = user["id"], _chats.get(user["id"])
+    text = str(body.get("text", "")).strip()[:500]
+    if not st:
+        return {"error": "Suhbat tugagan. Yangisini boshlang."}
+    if len(AR.findall(text)) < 2:
+        return {"error": "Arabcha yozing."}
+    if not await db.use_check(uid, FREE_DAILY):
+        _chats.pop(uid, None)
+        return {"error": "Bugungi bepul tekshiruvlar tugadi. Botda /taklif orqali bonus oling."}
+    last = st["n"] + 1 >= chat.MAX_TURNS
+    try:
+        async with gate:
+            t = await ai.chat_turn(chat.SCENARIOS[st["sc"]][2], st["hist"], text=text, closing=last)
+    except Exception:
+        logging.exception("miniapp suhbat navbati")
+        return {"error": "Xatolik. Qayta yuboring."}
+    if not t.is_arabic:
+        return {"error": "Arabcha yozing."}
+    st["n"] += 1
+    st["hist"] += [("u", t.heard), ("a", t.reply)]
+    st["errs"] += t.errors
+    out = {"heard": t.heard, "tip": t.tip, "reply": t.reply, "reply_uz": t.reply_uz, "n": st["n"], "max": chat.MAX_TURNS,
+           "errors": [{"wrong": e.wrong, "right": e.right} for e in t.errors[:3]], "audio": await _audio(t.reply)}
+    if last:
+        out["done"] = await chat_finish(uid)
+    return out
+
+
+async def chat_end(user, q, body):
+    return {"done": await chat_finish(user["id"])}
+
+
+# ---------------- duel (ilova) ----------------
+def _qview(qs, i):
+    x = qs[i]
+    return {"i": i, "n": len(qs), "instruction": x["instruction"], "sentence": x["sentence"], "options": x["options"]}
+
+
+async def duel_topics(user, q, body):
+    keys = random.sample(list(C.TOPICS), min(6, len(C.TOPICS)))
+    mine = await db.all("SELECT code,title,c_score,o_score,creator,done FROM duels WHERE creator=? OR opponent=? "
+                        "ORDER BY id DESC LIMIT 8", user["id"], user["id"])
+    return {"topics": [{"key": k, "title": C.TOPICS[k][0]} for k in keys],
+            "mine": [{"code": d["code"], "title": d["title"], "role": "creator" if d["creator"] == user["id"] else "opponent",
+                      "c": d["c_score"], "o": d["o_score"], "done": bool(d["done"])} for d in mine]}
+
+
+async def duel_new(user, q, body):
+    uid, k = user["id"], body.get("topic")
+    if k not in C.TOPICS:
+        return {"error": "bad"}
+    title, hint = C.TOPICS[k]
+    try:
+        async with gate:
+            qs = (await ai.make_exercises(title, hint, duel.N + 1))[:duel.N]
+    except Exception:
+        logging.exception("miniapp duel")
+        return {"error": "Savollarni tayyorlab bo'lmadi, qayta urinib ko'ring."}
+    if len(qs) < 3:
+        return {"error": "Savollar yetarli chiqmadi, qayta urinib ko'ring."}
+    code = await db.duel_new(uid, title, qs)
+    _duels[uid] = {"code": code, "i": 0, "ok": 0}
+    return {"code": code, "title": title, "q": _qview(qs, 0)}
+
+
+async def duel_join(user, q, body):
+    uid, code = user["id"], str(body.get("code", "")).strip().lower()[:12]
+    d, qs = await duel.load(code)
+    if not d:
+        return {"error": "Bu duel topilmadi."}
+    if d["creator"] == uid:
+        return {"error": "Bu sizning duelingiz. Kodni do'stingizga yuboring."}
+    if d["c_score"] is None:
+        return {"error": "Duel hali tayyor emas."}
+    if d["done"] or (d["opponent"] and d["opponent"] != uid):
+        return {"error": "Bu duelda raqib allaqachon topilgan."}
+    await db.run("UPDATE duels SET opponent=? WHERE code=? AND opponent IS NULL", uid, code)
+    _duels[uid] = {"code": code, "i": 0, "ok": 0}
+    return {"code": code, "title": d["title"], "creator_score": d["c_score"], "q": _qview(qs, 0)}
+
+
+async def duel_answer(user, q, body):
+    uid, st = user["id"], _duels.get(user["id"])
+    try:
+        i, j = int(body.get("i")), int(body.get("j"))
+    except (TypeError, ValueError):
+        return {"error": "bad"}
+    if not st or st["code"] != body.get("code") or st["i"] != i:
+        return {"error": "Bu savol yopilgan."}
+    d, qs = await duel.load(st["code"])
+    x = qs[i]
+    right = j == x["answer"]
+    st["ok"] += right
+    st["i"] += 1
+    out = {"ok": right, "answer": x["answer"]}
+    if st["i"] < len(qs):
+        out["next"] = _qview(qs, st["i"])
+        return out
+    _duels.pop(uid, None)
+    out["result"] = await duel.settle(uid, d, st["ok"], len(qs))
+    return out
+
+
 ROUTES = {
     ("GET", "/api/home"): home, ("GET", "/api/mistakes"): mistakes, ("GET", "/api/review"): review,
     ("POST", "/api/review/answer"): review_answer, ("GET", "/api/vocab"): vocab, ("GET", "/api/vocab/cards"): vocab_cards,
@@ -677,5 +830,9 @@ ROUTES = {
     ("GET", "/api/leaderboard"): leaderboard, ("POST", "/api/goal"): goal_set,
     ("GET", "/api/cefr"): cefr_parts, ("GET", "/api/cefr/q"): cefr_q, ("POST", "/api/cefr/send"): cefr_send,
     ("GET", "/api/cefr/stats"): cefr_stats, ("GET", "/api/cefr/model"): cefr_model, ("POST", "/api/cefr/img"): cefr_img,
+    ("GET", "/api/chat"): chat_list, ("POST", "/api/chat/start"): chat_start, ("POST", "/api/chat/turn"): chat_turn,
+    ("POST", "/api/chat/end"): chat_end,
+    ("GET", "/api/duel"): duel_topics, ("POST", "/api/duel/new"): duel_new, ("POST", "/api/duel/join"): duel_join,
+    ("POST", "/api/duel/answer"): duel_answer,
     ("POST", "/api/card"): card_send, ("POST", "/api/promo"): promo_use,
 }

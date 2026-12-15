@@ -323,3 +323,72 @@ async def make_reading() -> dict:
     if len(qs) < 2 or not r.text.strip():
         raise ValueError("o'qish mashqi yaroqsiz")
     return {"title": r.title, "text": r.text, "translation": r.translation, "questions": qs}
+
+
+# ---------------- CEFR: namunaviy javob, rasm ----------------
+class ModelAns(BaseModel):
+    ar: str = Field(description="Namunaviy arabcha javob (CEFR B1-B2 darajasida, harakatsiz oddiy yozuv), 5-8 gap")
+    uz: str = Field(description="Shu javobning o'zbekcha tarjimasi")
+    tips: list[str] = Field(description="Yaxshi javob uchun 3 ta qisqa o'zbekcha maslahat")
+
+
+async def make_model_answer(task: str) -> dict:
+    prompt = (f"CEFR Speaking vazifasi: {task}\n\nShu vazifaga 1-2 daqiqalik og'zaki javob uchun namuna yoz: "
+              "tabiiy, grammatik to'g'ri, bog'lovchi so'zlar bilan. Tips o'zbekcha.")
+    r = await _json(prompt, ModelAns)
+    return {"ar": r.ar, "uz": r.uz, "tips": r.tips[:3]}
+
+
+IMG_MODEL = os.getenv("IMG_MODEL", "gemini-3.8-flash-image")
+
+
+async def make_image(prompt: str) -> bytes:
+    """Oddiy illyustratsiya yaratadi (PNG/JPEG baytlari). Model nomi IMG_MODEL o'zgaruvchisida."""
+    cfg = types.GenerateContentConfig(response_modalities=["IMAGE"])
+    r = await client.aio.models.generate_content(
+        model=IMG_MODEL, config=cfg,
+        contents="Simple, friendly flat illustration, no text, no letters, clean background: " + prompt)
+    for part in r.candidates[0].content.parts:
+        if getattr(part, "inline_data", None) and part.inline_data.data:
+            return part.inline_data.data
+    raise RuntimeError("rasm qaytmadi")
+
+
+# ---------------- AI suhbatdosh ----------------
+class ChatTurn(BaseModel):
+    is_arabic: bool = Field(description="Foydalanuvchi arabcha gapirdimi")
+    heard: str = Field(description="Foydalanuvchi aytganini aynan arabcha yoz")
+    reply: str = Field(description="Suhbatdosh javobi: 1-2 qisqa arabcha gap, savol bilan tugasin")
+    reply_uz: str = Field(description="Javobning o'zbekcha tarjimasi")
+    tip: str = Field(description="Foydalanuvchi gapidagi eng muhim xato yoki yaxshiroq ifoda haqida bitta qisqa o'zbekcha maslahat; xato bo'lmasa maqtov")
+    errors: list[Err] = Field(description="Foydalanuvchi xatolari (bo'lmasa bo'sh ro'yxat)")
+
+
+CHAT_SYSTEM = """Sen arab tilini (fusha, oddiy so'zlar) o'rganayotgan o'zbek talabasi bilan rolli suhbat olib borasan.
+Berilgan vaziyatdagi rolingni saqla. Gaplaring qisqa, A2-B1 darajada, to'liq harakatlar (tashkil) bilan.
+Foydalanuvchi aytganiga tabiiy javob ber va suhbatni davom ettiruvchi savol ber.
+Tip va errors o'zbek tilida. Foydalanuvchi arabcha gapirmasa is_arabic=false qil."""
+
+
+async def chat_turn(scenario: str, history: list[tuple[str, str]], audio: bytes | None = None,
+                    text: str | None = None, closing: bool = False) -> ChatTurn:
+    hist = "\n".join(f"{'Talaba' if w == 'u' else 'Sen'}: {t}" for w, t in history[-12:])
+    head = f"Vaziyat va rol: {scenario}\n\nSuhbat tarixi:\n{hist or '(hali yo`q)'}\n\n"
+    if closing:
+        head += "Bu oxirgi navbat: suhbatni xushmuomalalik bilan yakunla (savol berma).\n"
+    contents = [head + "Talabaning yangi gapi:"]
+    if audio:
+        contents.append(types.Part.from_bytes(data=audio, mime_type="audio/ogg"))
+    else:
+        contents.append(text or "")
+    return await _json(contents, ChatTurn, CHAT_SYSTEM)
+
+
+class Opening(BaseModel):
+    reply: str
+    reply_uz: str
+
+
+async def chat_open(scenario: str) -> Opening:
+    return await _json(f"Vaziyat va rol: {scenario}\nSuhbatni sen boshla: 1-2 qisqa arabcha gap (to'liq harakatlar bilan) va savol. "
+                       "reply_uz - o'zbekcha tarjima.", Opening, CHAT_SYSTEM)

@@ -276,6 +276,7 @@ VIEWS.translate=async()=>{
 };
 AFTER.translate=()=>{
   const go2=document.getElementById('go'),txt=document.getElementById('txt'),res=document.getElementById('res');
+  const idx=null;
   document.getElementById('nw').onclick=()=>render();
   go2.onclick=async()=>{
     if(txt.value.trim().length<3)return toast('Avval arabcha yozing');
@@ -347,9 +348,23 @@ async function startReading(){
 VIEWS.cefr=async()=>{
   const d=await api('/api/cefr');
   return `<h2>🎓 CEFR Speaking</h2><p class="muted" style="margin-top:-4px">Partni tanlang. Savolni ko'ring, taymerni yoqing va botda ovozli javob bering.</p>
-  <div class="card">${d.parts.map(p=>`<div class="item" data-cp="${p.code}"><div class="grow"><b>${E(p.name)}</b><small class="muted">${E(p.desc)} · ${p.n} savol</small></div>›</div>`).join('')}</div>`;
+  <div class="card">${d.parts.map(p=>`<div class="item" data-cp="${p.code}"><div class="grow"><b>${E(p.name)}</b><small class="muted">${E(p.desc)} · ${p.n} savol</small></div>›</div>`).join('')}</div>
+  <button class="btn ghost" style="margin-top:12px" id="cfst">📊 Natijalarim</button>
+  <p class="muted"><small>🎓 Mock imtihon (4 part ketma-ket) botda: /cefr → «Mock imtihon».</small></p>`;
 };
-AFTER.cefr=()=>view.querySelectorAll('[data-cp]').forEach(el=>el.onclick=()=>cefrQ(el.dataset.cp));
+VIEWS.cefrstats=async()=>{
+  const d=await api('/api/cefr/stats');const lv=v=>v>=90?'C2':v>=75?'C1':v>=60?'B2':v>=45?'B1':v>=30?'A2':'A1';
+  const vals=d.parts.filter(p=>p.avg!=null).map(p=>p.avg);const all=vals.length?Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null;
+  const weak=d.parts.filter(p=>p.avg!=null).sort((a,b)=>a.avg-b.avg)[0];
+  return `<h2>📊 CEFR natijalarim</h2>${all==null?'<div class="card center">Hali natija yo\'q. Biror partdan savol tanlab, botda ovozli javob bering.</div>':`
+  <div class="card center"><div class="big">${all}</div><div class="muted">o'rtacha ball · daraja ${lv(all)}</div></div>
+  <div class="card" style="margin-top:12px">${d.parts.map(p=>p.avg==null?`<div class="crit"><span class="t">${E(p.name)}</span><div class="bar"></div><span class="v">—</span></div>`:
+    `<div class="crit"><span class="t">${E(p.name)}</span><div class="bar"><i style="width:${p.avg}%"></i></div><span class="v">${p.avg}</span></div><small class="muted" style="display:block;margin:-4px 0 4px 88px">${p.n} urinish · eng yaxshi ${p.best}${p.pron!=null?' · talaffuz '+p.pron:''}</small>`).join('')}</div>
+  ${weak?`<p class="muted">💡 Eng zaif part: <b>${E(weak.name)}</b> — shuni ko'proq mashq qiling.</p>`:''}
+  ${d.recent.length?`<p class="muted"><small>📈 Oxirgi: ${d.recent.join(' → ')}</small></p>`:''}`}`;
+};
+AFTER.cefrstats=()=>{};
+AFTER.cefr=()=>{view.querySelectorAll('[data-cp]').forEach(el=>el.onclick=()=>cefrQ(el.dataset.cp));document.getElementById('cfst').onclick=()=>go('cefrstats',1)};
 let cfT=null;
 const mmss=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
 async function cefrQ(part,idx){
@@ -360,9 +375,19 @@ async function cefrQ(part,idx){
     <div class="card" style="font-size:18px">${d.text.split('\n').map(l=>l?`<div dir="auto" class="ar" style="text-align:start;line-height:1.6">${E(l)}</div>`:'<div style="height:8px"></div>').join('')}</div>
     <div class="card center" style="margin-top:12px"><div class="muted" id="cfl">Tayyor</div><div class="big" id="cft">${mmss(d.prep>=10?d.prep:d.speak)}</div>
     <button class="btn sm" style="margin-top:10px" id="cfs">▶️ Taymerni boshlash</button></div>
+    ${part==='12'?'<button class="btn ghost" style="margin-top:12px" id="cfi">🖼 Rasmlarni ko\'rish</button><div id="cfimg"></div>':''}
+    <button class="btn ghost" style="margin-top:12px" id="cfm">💡 Namuna javob</button><div id="cfmo"></div>
     <div class="col" style="margin-top:12px"><button class="btn" id="cfa">🎙 Botda javob berish</button>
     <button class="btn ghost" id="cfn">🎲 Boshqa savol</button><button class="btn ghost" onclick="go('cefr')">⬅️ Partlar</button></div>`;
   document.getElementById('cfn').onclick=()=>cefrQ(part);
+  document.getElementById('cfm').onclick=async e=>{const b=e.target;b.disabled=true;b.textContent='⏳ Tayyorlanmoqda…';
+    try{const r=await api('/api/cefr/model?part='+part+'&idx='+d.idx);if(r.error){toast(r.error);b.disabled=false;b.textContent='💡 Namuna javob';return}
+      b.remove();document.getElementById('cfmo').innerHTML=`<div class="card" style="margin-top:12px"><b>Namunaviy javob</b><div class="ar" style="font-size:20px;margin:8px 0">${E(r.ar)}</div><div class="muted">${E(r.uz)}</div>
+      <div style="margin-top:8px">${r.tips.map(t=>'• '+E(t)).join('<br>')}</div></div>`}catch(x){toast('Xatolik');b.disabled=false;b.textContent='💡 Namuna javob'}};
+  const ib=document.getElementById('cfi');if(ib)ib.onclick=async()=>{ib.disabled=true;ib.textContent='⏳ Rasmlar yaratilmoqda… (20–30 soniya)';
+    try{const r=await api('/api/cefr/img',{idx:d.idx});if(r.error){toast(r.error);ib.disabled=false;ib.textContent='🖼 Rasmlarni ko\'rish';return}
+      ib.remove();document.getElementById('cfimg').innerHTML=`<div class="row" style="margin-top:12px;align-items:flex-start"><div style="flex:1"><b>A</b><img alt="A" src="${r.a}" style="width:100%;border-radius:12px"></div><div style="flex:1"><b>B</b><img alt="B" src="${r.b}" style="width:100%;border-radius:12px"></div></div>`}
+    catch(x){toast('Xatolik');ib.disabled=false;ib.textContent='🖼 Rasmlarni ko\'rish'}};
   document.getElementById('cfa').onclick=async()=>{try{const r=await api('/api/cefr/send',{part,idx:d.idx});
     if(r.error)return toast(r.error);notif('success');toast('Savol botga yuborildi');setTimeout(()=>{try{tg.close()}catch(e){}},700)}catch(e){toast('Xatolik')}};
   document.getElementById('cfs').onclick=()=>{

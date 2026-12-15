@@ -23,6 +23,8 @@ import ai
 import content as C
 import extra
 import cefr
+import chat
+import duel
 import learn
 import ops
 import pay
@@ -38,7 +40,10 @@ HELP = """🎙 Arabcha ovozli xabar yuboring yoki arabcha gap yozing — grammat
 Guruhga qo'shsangiz, u yerdagi ovozli xabarlarni ham tekshiraman.
 
 /mashq — savol berib, javobingizni baholayman
-/cefr — CEFR Speaking (Part 1.1, 1.2, 2, 3)
+/cefr — CEFR Speaking (Part 1.1, 1.2, 2, 3, mock imtihon)
+/cefrnatija — CEFR natijalarim
+/suhbat — AI suhbatdosh
+/duel — do'st bilan duel
 /monolog — 1 daqiqa tayyorlanish + 2 daqiqa gapirish
 /test — grammatika testlari (kaana, inna, idofa, jam' ...)
 /takrorlash — bugungi takrorlash (1 → 3 → 7 → 14 kun)
@@ -187,6 +192,9 @@ async def start(m: Message, command: CommandObject, is_new: bool = False):
                 pass
     elif arg.startswith("join_"):
         await join_class(m, arg[5:])
+    elif arg.startswith("duel_"):
+        await m.answer("Assalomu alaykum! 👋")
+        return await duel.join(m, arg[5:])
     if is_private(m):
         await set_app_button(m.chat.id)  # shu foydalanuvchi uchun ham aniq o'rnatamiz
     await m.answer("Assalomu alaykum! 👋\n\n" + HELP + note, reply_markup=menu_kb(is_private(m)))
@@ -209,6 +217,8 @@ async def on_menu(cb: CallbackQuery):
 # ---------- ovozli xabarni tekshirish ----------
 @dp.message(F.voice)
 async def on_voice(m: Message):
+    if is_private(m) and m.from_user.id in chat.chats:
+        return await chat.on_voice(m)
     await run_check(m, voice=m.voice)
 
 
@@ -252,6 +262,8 @@ async def run_check(m: Message, voice=None, text=None):
     out = render(a, overall, prev["overall"] if prev else None, task[0] if task else None)
     await send_long(m, status, out, result_kb(aid, bool(key), bool(a.errors)))
     await say_reward(m, await reward(uid, C.XP["check"]))
+    if key and key[0] == "c":
+        await cefr.after_check(m, uid, key, overall)
 
 
 @dp.callback_query(F.data.startswith("fb:"))
@@ -777,7 +789,7 @@ async def do_word(m: Message, uid: int):
     await cmd_word(m)
 
 
-MENU_ACTIONS = {"🎓 CEFR Speaking": cefr.do_cefr, "🎯 Mashq (ovoz)": do_task, "⏱ Monolog": do_p2, "📝 Vazifalarim": do_tasks,
+MENU_ACTIONS = {"💬 Suhbatdosh": chat.do_chat, "⚔️ Duel": duel.do_duel, "🎓 CEFR Speaking": cefr.do_cefr, "🎯 Mashq (ovoz)": do_task, "⏱ Monolog": do_p2, "📝 Vazifalarim": do_tasks,
                 "✍️ Matn tekshirish": do_text_hint, "📖 Qoidalar": extra.do_rules, "📖 Qoidalar kutubxonasi": extra.do_rules,
                 "🧪 Mavzuli test": extra.do_topics, "📚 Xatolarim": do_mistakes, "📤 Eksport": extra.do_export,
                 "🔤 Lug'at kartochkalari": do_vocab_cards, "🌅 Kunning so'zi": do_word,
@@ -795,6 +807,7 @@ async def on_menu_text(m: Message):
         return
     uid, t = m.from_user.id, m.text
     waiting.pop(uid, None)
+    chat.chats.pop(uid, None)
     if t == BACK:
         return await m.answer("Bo'limni tanlang:", reply_markup=menu_kb(True))
     if t in SECTIONS:
@@ -809,6 +822,8 @@ async def on_text(m: Message):
         return
     w = waiting.pop(m.from_user.id, None)
     if not w:
+        if m.from_user.id in chat.chats:
+            return await chat.on_text(m)
         if len(AR.findall(m.text)) >= 3:  # arabcha matn - yozma tekshiruv
             await run_check(m, text=m.text)
         return
@@ -929,6 +944,9 @@ async def scheduler():
 async def main():
     await bot.set_my_commands([
         BotCommand(command="mashq", description="Savolga ovoz bilan javob"),
+        BotCommand(command="suhbat", description="AI suhbatdosh (rolli suhbat)"),
+        BotCommand(command="duel", description="Do'st bilan grammatika duel"),
+        BotCommand(command="cefrnatija", description="CEFR natijalarim"),
         BotCommand(command="cefr", description="CEFR Speaking: Part 1.1, 1.2, 2, 3"),
         BotCommand(command="monolog", description="Monolog: 1 daq tayyorlanish + 2 daq gapirish"),
         BotCommand(command="test", description="Grammatika testlari"),
@@ -963,6 +981,8 @@ async def main():
     dp.include_router(extra.router)
     dp.include_router(learn.router)
     dp.include_router(cefr.router)
+    dp.include_router(chat.router)
+    dp.include_router(duel.router)
     dp.include_router(pay.router)
     dp.include_router(ops.router)
     runner = await start_web(db, TOKEN, ADMIN_KEY, PORT)

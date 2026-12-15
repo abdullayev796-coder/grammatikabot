@@ -1,6 +1,7 @@
 """SQLite baza (faqat standart kutubxona). Railway'da DB_PATH=/data/bot.db va Volume ulang."""
 import asyncio
 import os
+import json
 import sqlite3
 import threading
 import time
@@ -47,6 +48,11 @@ CREATE TABLE IF NOT EXISTS activity(user_id INT, day TEXT, n INT DEFAULT 0, xp I
 CREATE TABLE IF NOT EXISTS badges(user_id INT, code TEXT, ts INT, PRIMARY KEY(user_id, code));
 CREATE TABLE IF NOT EXISTS promos(code TEXT PRIMARY KEY, days INT, max_uses INT, used INT DEFAULT 0, ts INT);
 CREATE TABLE IF NOT EXISTS promo_uses(code TEXT, user_id INT, ts INT, PRIMARY KEY(code, user_id));
+CREATE TABLE IF NOT EXISTS cefr_model(key TEXT PRIMARY KEY, data TEXT, ts INT);
+CREATE TABLE IF NOT EXISTS cefr_img(key TEXT PRIMARY KEY, png BLOB, ts INT);
+CREATE TABLE IF NOT EXISTS duels(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, creator INT, opponent INT, title TEXT, qs TEXT,
+ c_score INT, o_score INT, ts INT, done INT DEFAULT 0);
 CREATE TABLE IF NOT EXISTS plan_days(plan_id INT, day INT, title TEXT, lesson TEXT, topic TEXT, prompt TEXT,
  sent INT DEFAULT 0, PRIMARY KEY(plan_id, day));
 """
@@ -252,6 +258,43 @@ class DB:
         for c in new:
             await self.run("INSERT OR IGNORE INTO badges(user_id,code,ts) VALUES(?,?,?)", uid, c, now)
         return new
+
+    # ---- CEFR ----
+    async def cefr_stats(self, uid) -> dict:
+        """{part: {n, avg, best, last, talaffuz}} va oxirgi 10 ta urinish."""
+        rows = await self.all("SELECT task_key,overall,talaffuz,ts FROM attempts WHERE user_id=? AND task_key LIKE 'c%' "
+                              "ORDER BY ts", uid)
+        parts, recent = {}, []
+        for r in rows:
+            try:
+                part = r["task_key"][1:].split(".")[0]
+            except Exception:
+                continue
+            d = parts.setdefault(part, {"n": 0, "sum": 0, "best": 0, "last": 0, "pron": []})
+            d["n"] += 1
+            d["sum"] += r["overall"]
+            d["best"] = max(d["best"], r["overall"])
+            d["last"] = r["overall"]
+            if r["talaffuz"] is not None:
+                d["pron"].append(r["talaffuz"])
+            recent.append({"part": part, "overall": r["overall"], "ts": r["ts"]})
+        out = {}
+        for k, d in parts.items():
+            out[k] = {"n": d["n"], "avg": round(d["sum"] / d["n"]), "best": d["best"], "last": d["last"],
+                      "pron": round(sum(d["pron"]) / len(d["pron"])) if d["pron"] else None}
+        return {"parts": out, "recent": recent[-10:]}
+
+    async def kv_get(self, table, key):
+        r = await self.one(f"SELECT * FROM {table} WHERE key=?", key)
+        return r
+
+    # ---- duel ----
+    async def duel_new(self, creator, title, qs) -> str:
+        import secrets
+        code = secrets.token_hex(3)
+        await self.run("INSERT INTO duels(code,creator,title,qs,ts) VALUES(?,?,?,?,?)",
+                       code, creator, title, json.dumps(qs, ensure_ascii=False), int(time.time()))
+        return code
 
     # ---- promokodlar ----
     async def promo_redeem(self, uid, code):

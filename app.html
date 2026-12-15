@@ -235,6 +235,8 @@ VIEWS.write=async()=>`<h2>✍️ Yozib tekshirish</h2>
   <div class="col" style="margin-top:12px"><button class="btn" id="go">Tekshirish</button>
   <button class="btn ghost" id="voice">🎙 Ovoz bilan tekshirish (botga o'tish)</button></div><div id="res"></div>
   <h3>Mashqlar</h3><div class="card"><div class="item" id="trb"><div class="ic">🔁</div><div class="grow"><b>Tarjima mashqi</b><small class="muted">O'zbekchadan arabchaga</small></div>›</div>
+  <div class="item" id="chb"><div class="ic">💬</div><div class="grow"><b>AI suhbatdosh</b><small class="muted">Rolli suhbat: do'kon, shifokor, ish suhbati…</small></div>›</div>
+  <div class="item" id="dub"><div class="ic">⚔️</div><div class="grow"><b>Duel</b><small class="muted">Do'st bilan grammatika bellashuvi</small></div>›</div>
   <div class="item" id="cfb"><div class="ic">🎓</div><div class="grow"><b>CEFR Speaking</b><small class="muted">Part 1.1, 1.2, 2, 3 · 15 tadan savol</small></div>›</div>
   <div class="item" id="dkb"><div class="ic">🎧</div><div class="grow"><b>Diktant</b><small class="muted">Eshiting va yozing</small></div>›</div></div>`;
 AFTER.write=()=>{
@@ -242,6 +244,8 @@ AFTER.write=()=>{
   document.getElementById('trb').onclick=()=>window.go('translate',1);
   document.getElementById('dkb').onclick=()=>window.go('dictation',1);
   document.getElementById('cfb').onclick=()=>window.go('cefr',1);
+  document.getElementById('chb').onclick=()=>window.go('chat',1);
+  document.getElementById('dub').onclick=()=>window.go('duel',1);
   const go=document.getElementById('go'),txt=document.getElementById('txt'),res=document.getElementById('res');
   go.onclick=async()=>{
     if(txt.value.trim().length<3)return toast('Avval arabcha gap yozing');
@@ -397,9 +401,95 @@ async function cefrQ(part,idx){
       left=ph[i][1];L.textContent=ph[i][0];notif('success')}T.textContent=mmss(left)},1000)};
 }
 
+/* ---------- AI suhbatdosh ---------- */
+VIEWS.chat=async()=>{
+  const d=await api('/api/chat');
+  return `<h2>💬 AI suhbatdosh</h2><p class="muted" style="margin-top:-4px">Vaziyatni tanlang. Men rol o'ynayman, siz arabcha yozasiz (ovozli suhbat botda). ${d.max} ta almashinuvdan keyin natija beraman.</p>
+  <div class="grid3" style="grid-template-columns:repeat(2,1fr)">${d.scenarios.map(x=>`<div class="tile" data-sc="${x.key}" style="cursor:pointer;padding:16px 6px"><b>${x.emoji}</b><span style="font-size:14px;color:var(--fg)">${E(x.title)}</span></div>`).join('')}</div>`;
+};
+AFTER.chat=()=>view.querySelectorAll('[data-sc]').forEach(el=>el.onclick=()=>chatStart(el.dataset.sc));
+function play(src){if(!src)return;try{const a=new Audio(src);a.play().catch(()=>{})}catch(e){}}
+async function chatStart(sc){
+  hap();view.innerHTML='<div class="center"><div class="big">⏳</div><p class="muted">Suhbat tayyorlanmoqda…<br>10–20 soniya ketishi mumkin</p></div>';
+  let d;try{d=await api('/api/chat/start',{sc})}catch(e){toast('Xatolik, qayta urinib ko\'ring');return render()}
+  if(d.error){toast(d.error);return render()}
+  let busy=false,max=6;
+  view.innerHTML=`<div class="row sp"><h2 style="margin:0">${E(d.title)}</h2><button class="btn ghost sm" id="chend">⏹ Tugatish</button></div>
+    <div id="msgs" class="col" style="margin:12px 0"></div>
+    <textarea id="txt" class="ar" dir="rtl" lang="ar" maxlength="500" placeholder="اكتب جوابك…" style="min-height:90px"></textarea>
+    <button class="btn" style="margin-top:10px" id="chsend">Yuborish</button>`;
+  const box=document.getElementById('msgs');
+  const bot=(r)=>{const el=document.createElement('div');el.className='card';
+    el.innerHTML=`<div class="ar" style="font-size:20px">🤖 ${E(r.reply)}</div><div class="muted">${E(r.reply_uz)}</div>${r.audio?'<button class="btn ghost sm" style="margin-top:6px">🔊 Eshitish</button>':''}`;
+    if(r.audio)el.querySelector('button').onclick=()=>play(r.audio);box.appendChild(el);el.scrollIntoView({behavior:'smooth',block:'nearest'});play(r.audio)};
+  bot(d);
+  const finish=done=>{
+    document.getElementById('chsend').disabled=true;document.getElementById('txt').disabled=true;document.getElementById('chend').remove();
+    box.insertAdjacentHTML('beforeend',`<div class="card center"><div class="big">🏁</div><b>Suhbat tugadi!</b><p class="muted">${done?`Almashinuvlar: ${done.n} · Xatolar: ${done.errors}${done.errors?'<br>📚 Xatolar daftarga qo\'shildi.':'<br>🎉 Xatosiz!'}`:''}</p><button class="btn" onclick="go('chat')">🔄 Yangi suhbat</button></div>`);
+    if(done)rw(done.reward);notif('success')};
+  document.getElementById('chend').onclick=async()=>{try{const r=await api('/api/chat/end',{});finish(r.done)}catch(e){toast('Xatolik')}};
+  document.getElementById('chsend').onclick=async()=>{
+    if(busy)return;const t=document.getElementById('txt');const v=t.value.trim();if(v.length<2)return toast('Arabcha yozing');
+    busy=true;const b=document.getElementById('chsend');b.disabled=true;b.textContent='⏳ …';
+    try{const r=await api('/api/chat/turn',{text:v});
+      if(r.error){toast(r.error);if(/tugagan|tugadi/.test(r.error))finish(null);return}
+      t.value='';
+      box.insertAdjacentHTML('beforeend',`<div class="card" style="background:var(--accent);color:#fff"><div class="ar" style="font-size:20px">${E(r.heard)}</div></div>
+        <div class="card"><small>💡 ${E(r.tip)}</small>${r.errors.map(e=>`<div class="ar" style="font-size:18px"><span class="no">${E(e.wrong)}</span> → <span class="ok">${E(e.right)}</span></div>`).join('')}</div>`);
+      bot(r);
+      if(r.done!==undefined)finish(r.done)}
+    catch(e){toast('Xatolik, qayta yuboring')}
+    finally{busy=false;if(document.getElementById('chsend')){b.disabled=false;b.textContent='Yuborish'}}};
+}
+
+/* ---------- duel ---------- */
+VIEWS.duel=async()=>{
+  const d=await api('/api/duel');
+  const st=m=>{const me=m.role==='creator'?m.c:m.o,op=m.role==='creator'?m.o:m.c;return m.done?`${me}:${op}`:(m.role==='creator'?(m.c==null?'boshlanmagan':'raqib kutilmoqda'):'')};
+  return `<h2>⚔️ Duel</h2><p class="muted" style="margin-top:-4px">Mavzu tanlang: 5 ta savol. Avval siz yechasiz, keyin do'stingizga havola yuborasiz. Kim ko'p topsa — g'olib.</p>
+  <h3>Yangi duel</h3><div class="col">${d.topics.map(t=>`<button class="opt" data-dt="${E(t.key)}">${E(t.title)}</button>`).join('')}</div>
+  <h3>Kod bilan qo'shilish</h3><div class="card"><div class="row"><input type="text" id="dcode" maxlength="12" placeholder="Duel kodi"><button class="btn sm ghost" id="djoin">Qo'shilish</button></div></div>
+  ${d.mine.length?`<h3>Duellarim</h3><div class="card">${d.mine.map(m=>`<div class="item" style="cursor:default"><div class="ic">${m.done?'🏁':'⏳'}</div><div class="grow"><div class="ellip">${E(m.title)}</div><small class="muted">${m.role==='creator'?'Men yaratganman':'Men raqibman'} · kod: ${E(m.code)}</small></div><b>${st(m)}</b></div>`).join('')}</div>`:''}`;
+};
+AFTER.duel=()=>{
+  view.querySelectorAll('[data-dt]').forEach(b=>b.onclick=async()=>{
+    hap();view.innerHTML='<div class="center"><div class="big">⏳</div><p class="muted">Savollar tayyorlanmoqda…<br>10–20 soniya ketishi mumkin</p></div>';
+    try{const r=await api('/api/duel/new',{topic:b.dataset.dt});if(r.error){toast(r.error);return render()}duelPlay(r)}catch(e){toast('Xatolik, qayta urinib ko\'ring');render()}});
+  document.getElementById('djoin').onclick=async()=>{const c=document.getElementById('dcode').value.trim();if(!c)return toast('Kodni yozing');
+    try{const r=await api('/api/duel/join',{code:c});if(r.error)return toast(r.error);duelPlay(r)}catch(e){toast('Xatolik')}};
+};
+function duelPlay(r){
+  let q=r.q,busy=false,total=q.n;
+  const draw=()=>{busy=false;
+    view.innerHTML=`<div class="row sp"><h2 style="margin:0">⚔️ ${E(r.title)}</h2><span class="muted">${q.i+1}/${q.n}</span></div><div class="prog" style="margin-top:10px"><i style="width:${q.i/q.n*100}%"></i></div>
+    ${r.creator_score!=null?`<p class="muted" style="margin:0 0 8px">Raqibingiz ${r.creator_score}/${q.n} topgan</p>`:''}
+    <p class="muted" style="margin:0 0 8px">${E(q.instruction)}</p><div class="card"><div class="ar" dir="rtl" style="font-size:26px;text-align:center">${E(q.sentence)}</div></div>
+    <div class="col" style="margin-top:12px" id="opts">${q.options.map((o,j)=>`<button class="opt" data-j="${j}"><b>${'ABCD'[j]}</b><span class="ar" dir="rtl" style="flex:1">${E(o)}</span></button>`).join('')}</div><div id="fb"></div>`;
+    view.querySelectorAll('.opt').forEach(b=>b.onclick=()=>pick(+b.dataset.j))};
+  const pick=async j=>{if(busy)return;busy=true;hap();
+    let a;try{a=await api('/api/duel/answer',{code:r.code,i:q.i,j})}catch(e){busy=false;return toast('Xatolik')}
+    if(a.error){toast(a.error);return render()}
+    const bs=view.querySelectorAll('.opt');bs[a.answer].classList.add('right');if(!a.ok)bs[j].classList.add('wrong');notif(a.ok?'success':'error');
+    document.getElementById('fb').innerHTML=`<button class="btn" style="margin-top:12px" id="nx">${a.next?'Keyingisi':'Natijani ko\'rish'}</button>`;
+    document.getElementById('nx').onclick=()=>{if(a.next){q=a.next;draw()}else fin(a.result)}};
+  const fin=x=>{
+    if(x.role==='creator'){
+      view.innerHTML=`<div class="center"><div class="big">${x.score>=4?'🏆':'👍'}</div><h2>${x.score} / ${x.n}</h2><p class="muted">Endi do'stingizni chaqiring. U xuddi shu savollarni yechadi.</p>
+      <div class="col"><button class="btn" id="dsh">📨 Do'stga yuborish</button><button class="btn ghost" onclick="go('duel')">Orqaga</button></div><p class="muted"><small>Kod: <b>${E(r.code)}</b></small></p></div>`;
+      document.getElementById('dsh').onclick=()=>{const u='https://t.me/share/url?url='+encodeURIComponent(x.link)+'&text='+encodeURIComponent('⚔️ Duelga chaqiraman! Men '+x.score+'/'+x.n+' topdim. Yuta olasanmi?');
+        try{tg.openTelegramLink(u)}catch(e){navigator.clipboard&&navigator.clipboard.writeText(x.link);toast('Havola nusxalandi')}};
+    }else{
+      const R={win:['🏆','Siz yutdingiz!'],lose:['😔','Bu safar yutqazdingiz'],draw:['🤝','Durang!']}[x.result];
+      view.innerHTML=`<div class="center"><div class="big">${R[0]}</div><h2>${R[1]}</h2><p class="muted">Siz: ${x.score}/${x.n} · Raqib: ${x.c}/${x.n}</p><button class="btn" onclick="go('duel')">Yana duel</button></div>`;
+      rw(x.reward);notif(x.result==='win'?'success':'warning')}};
+  draw();
+}
+
 /* ---------- yana ---------- */
 VIEWS.more=async()=>`<h2>Yana</h2><div class="card">
   <div class="item" onclick="go('cefr',1)"><div class="ic">🎓</div><div class="grow"><b>CEFR Speaking</b><small class="muted">Part 1.1, 1.2, 2, 3</small></div>›</div>
+  <div class="item" onclick="go('chat',1)"><div class="ic">💬</div><div class="grow"><b>AI suhbatdosh</b><small class="muted">Rolli arabcha suhbat</small></div>›</div>
+  <div class="item" onclick="go('duel',1)"><div class="ic">⚔️</div><div class="grow"><b>Duel</b><small class="muted">Do'st bilan bellashuv</small></div>›</div>
   <div class="item" onclick="go('mistakes',1)"><div class="ic">📚</div><div class="grow"><b>Xatolar daftari</b><small class="muted">Barcha xatolar va qoidalar</small></div>›</div>
   <div class="item" onclick="go('plan',1)"><div class="ic">📅</div><div class="grow"><b>Haftalik reja</b><small class="muted">Shaxsiy 7 kunlik reja</small></div>›</div>
   <div class="item" onclick="go('classes',1)"><div class="ic">👩‍🏫</div><div class="grow"><b>Sinflar</b><small class="muted">O'qituvchi va o'quvchi</small></div>›</div>
